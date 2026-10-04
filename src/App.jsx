@@ -520,17 +520,9 @@ function AuthPanel({ session, showToast }) {
         </div>
       );
     }
-    return (
-      <div style={{ background:"#E8F5E9", border:"1px solid #A5D6A7", borderRadius:6, padding:12, marginBottom:16, fontSize:13, display:"flex", justifyContent:"space-between", alignItems:"center", flexWrap:"wrap", gap:8 }}>
-        <span>Supabase ✓ <strong>Synced</strong> — cloud backup on</span>
-        <button type="button" className="rlm-btn rlm-btn-ghost" style={{ padding:"6px 10px" }} onClick={async()=>{
-          try { localStorage.removeItem(ADMIN_KEY); localStorage.removeItem(RENTER_KEY); } catch {}
-          try { await window.storage.signOut(); } catch {}
-          try { showToast("Signed out"); } catch {}
-          setTimeout(()=>window.location.reload(), 150);
-        }}><LogOut size={14}/> Sign out</button>
-      </div>
-    );
+    // Synced state stays quiet — warnings only (local-mode banner above).
+    // Sign out lives in the sidebar.
+    return null;
   }
   const submit = async () => {
     if (!email || !password) { showToast("Enter email + password"); return; }
@@ -1704,8 +1696,7 @@ export default function RoomRentalManager() {
            <div style={{ display:"flex", alignItems:"center", gap:6, marginBottom:6 }}>
              <Home size={12}/> {tenants.length} tenant{tenants.length===1?"":"s"} • {online ? "Online" : "Offline"}
            </div>
-            <div style={{ opacity:0.7 }}>{cloudEnabled ? (isCloudSession(session) ? "Supabase ✓ Synced" : "Local only — not synced") : "Local only"}</div>
-           <div style={{ opacity:0.7 }}>{pwa.isStandalone ? "Installed ✓" : "Add to Home Screen for offline use"}</div>
+            <div style={{ opacity:0.7 }}>{pwa.isStandalone ? "Installed ✓" : "Add to Home Screen for offline use"}</div>
          </div>
       </nav>
       {drawerOpen && <div className="rlm-drawer-overlay" onClick={()=>setDrawerOpen(false)} aria-hidden="true" />}
@@ -1762,12 +1753,6 @@ export default function RoomRentalManager() {
             </div>
           </div>
         )}
-        {syncStatus.state === "synced" && tenants.length > 0 && (
-          <div className="no-print" style={{ background: "#E8F5E9", border: "1px solid #A5D6A7", color: "#2E7D32", padding: "8px 12px", borderRadius: 4, marginBottom: 12, fontSize: 12 }}>
-            ✓ Synced to cloud — {tenants.length} tenant{tenants.length === 1 ? "" : "s"} will show on your phone when you sign in there as Admin.
-          </div>
-        )}
-
         {tab === "dashboard" && (
           <Dashboard tenants={tenants} payments={payments} settings={settings} onGoTenants={() => setTab("tenants")} showToast={showToast} />
         )}
@@ -1840,8 +1825,8 @@ export default function RoomRentalManager() {
         )}
 
         <footer className="no-print" style={{ marginTop:32, paddingTop:16, borderTop:"1px solid var(--line)", fontSize:11, color:"#5b6663", fontFamily:"var(--font-mono)", display:"flex", justifyContent:"space-between", flexWrap:"wrap", gap:8 }}>
-           <span>BeDa Rooms v{APP_VERSION} • PWA offline-ready • {cloudEnabled ? (isCloudSession(session) ? "Supabase ✓ synced" : "Local only — sign in with Supabase to sync") : "Local only"}</span>
-           <span>{tenants.length} tenants • {Object.keys(payments).length} payment ledgers</span>
+           <span>BeDa Rooms</span>
+            <span>{tenants.length} tenant{tenants.length === 1 ? "" : "s"}</span>
          </footer>
       </div>
 
