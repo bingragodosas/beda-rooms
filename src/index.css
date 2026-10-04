@@ -68,7 +68,7 @@ button { touch-action: manipulation; font-family: inherit; }
   align-items: stretch;
   background-color: var(--paper);
   background-image:
-    linear-gradient(rgba(244,242,235,.93), rgba(244,242,235,.95)),
+    linear-gradient(rgba(244,242,235,.55), rgba(244,242,235,.65)),
     url("/login-bg.jpg");
   background-size: cover;
   background-position: center;

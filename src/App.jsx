@@ -910,7 +910,7 @@ function LoginGate({ session, showToast, saveTenant, tenants = [] }) {
         </div>
         <div className="rlm-login-form">
         <div style={{ display:"flex", alignItems:"center", gap:10, marginBottom:4 }}>
-          <img src="/favicon-32.png" alt="BeDa Rooms logo" style={{ width:38, height:38, borderRadius:11, objectFit:"cover", boxShadow:"0 4px 14px rgba(20,32,31,.25)" }} />
+          <img src="/favicon-32.png" alt="BeDa Rooms logo" style={{ width:38, height:38, borderRadius:"50%", objectFit:"cover", boxShadow:"0 4px 14px rgba(20,32,31,.25)" }} />
           <div style={{ fontFamily:"var(--font-display)", fontSize:22, fontWeight:700, color:"#1B2A28" }}>Welcome back</div>
         </div>
         <div style={{ fontSize:13, color:"#5b6663", marginBottom:12 }}>Choose how to sign in — Admin (owner) or Renter (email).</div>
