@@ -221,6 +221,57 @@ window.storage = {
     if (error) throw error;
     return data;
   },
+  async resetPassword(email) {
+    if (!isSupabaseConfigured) throw new Error("Supabase not configured — set .env");
+    // Redirect back to THIS app so the user lands on the set-new-password screen.
+    // (Supabase Dashboard → Auth → Configuration → URLs must list this origin.)
+    const redirectTo = typeof window !== "undefined" ? window.location.origin + window.location.pathname : undefined;
+    const { data, error } = await supabase.auth.resetPasswordForEmail(email, redirectTo ? { redirectTo } : undefined);
+    if (error) throw error;
+    return data;
+  },
+  async resendConfirmation(email) {
+    if (!isSupabaseConfigured) throw new Error("Supabase not configured — set .env");
+    const { data, error } = await supabase.auth.resend({ type: "signup", email });
+    if (error) throw error;
+    return data;
+  },
+  // --- Password reset: email link + PH phone OTP (needs Phone provider in Dashboard) ---
+  // PH numbers like 09123456789 are converted to E.164 (+639...) for Supabase/Twilio.
+  toE164(ph) {
+    const d = String(ph || "").replace(/\D/g, "");
+    if (!d) return "";
+    if (d.startsWith("63") && d.length >= 12) return "+" + d;
+    if (d.startsWith("0") && d.length >= 10) return "+63" + d.slice(1);
+    if (d.length === 10) return "+63" + d;
+    return "+" + d;
+  },
+  async sendPhoneOtp(phone) {
+    if (!isSupabaseConfigured) throw new Error("Supabase not configured — set .env");
+    const full = window.storage.toE164(phone);
+    if (!full) throw new Error("Enter a valid phone number");
+    const { data, error } = await supabase.auth.signInWithOtp({ phone: full });
+    if (error) throw error;
+    return { ...data, phone: full };
+  },
+  async verifyPhoneOtp(phone, token, newPassword) {
+    if (!isSupabaseConfigured) throw new Error("Supabase not configured — set .env");
+    const full = phone.startsWith("+") ? phone : window.storage.toE164(phone);
+    const { data, error } = await supabase.auth.verifyOtp({ phone: full, token, type: "sms" });
+    if (error) throw error;
+    // If a new password was supplied, set it on the now-verified session
+    if (newPassword && newPassword.length >= 6) {
+      const { error: upErr } = await supabase.auth.updateUser({ password: newPassword });
+      if (upErr) throw upErr;
+    }
+    return data;
+  },
+  async updatePassword(newPassword) {
+    if (!isSupabaseConfigured) throw new Error("Supabase not configured — set .env");
+    const { data, error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) throw error;
+    return data;
+  },
   async signOut() {
     // Always clear local gates immediately so UI can respond even if network hangs.
     // NOTE: never delete tenant data here (rlm:user:/rlm:shared: keys) — signing out
@@ -288,7 +339,7 @@ window.storage = {
   },
   onAuthStateChange(cb) {
     if (!isSupabaseConfigured || !supabase) return () => {};
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => cb(session));
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => cb(session, event));
     return () => subscription.unsubscribe();
   },
   // Sync diagnostics for the UI banner (App.jsx reads these after get/set)

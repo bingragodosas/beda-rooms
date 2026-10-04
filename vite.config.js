@@ -7,7 +7,7 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: "prompt",
-      includeAssets: ["favicon.ico", "favicon-32.png", "icons/*.png"],
+      includeAssets: ["favicon.ico", "favicon-32.png", "login-bg.jpg", "icons/*.png"],
       manifest: {
         name: "BeDa Rooms — Rental Manager",
         short_name: "BeDa Rooms",
@@ -36,7 +36,7 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2}"],
+        globPatterns: ["**/*.{js,css,html,ico,png,jpg,jpeg,webp,svg,woff2}"],
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

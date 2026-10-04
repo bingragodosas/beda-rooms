@@ -3,7 +3,8 @@ import {
   Users, Receipt, FileText, Settings as SettingsIcon, LayoutDashboard,
   Plus, Trash2, Pencil, Printer, CheckCircle2, AlertTriangle, Clock, X, Undo2, Download,
   Menu, Search, Upload, WifiOff, Smartphone, RefreshCw, LogOut, Home,
-  Copy, Mail, MessageSquareText, Send, RotateCcw, ChevronDown, Camera, Trash, Wallet
+  Copy, Mail, MessageSquareText, Send, RotateCcw, ChevronDown, Camera, Trash, Wallet,
+  Eye, EyeOff, KeyRound
 } from "lucide-react";
 import { supabase } from "./supabase.js";
 import RenterDashboard from "./RenterDashboard.jsx";
@@ -561,6 +562,65 @@ function AuthPanel({ session, showToast }) {
   );
 }
 
+// Shown when the user opened a Supabase password-recovery email link.
+// Supabase fires a PASSWORD_RECOVERY auth event (and the URL carries
+// ?type=recovery / #access_token). Supabase-only — no Twilio needed.
+function isRecoveryUrl() {
+  try {
+    const h = String(window.location.hash || "");
+    const q = String(window.location.search || "");
+    return h.includes("type=recovery") || q.includes("type=recovery") || (h.includes("access_token") && h.includes("recovery"));
+  } catch { return false; }
+}
+function RecoveryScreen({ showToast }) {
+  const [pw1, setPw1] = useState("");
+  const [pw2, setPw2] = useState("");
+  const [show, setShow] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const submit = async (e) => {
+    e?.preventDefault();
+    if (pw1.length < 6) { setMsg("Password must be at least 6 characters."); return; }
+    if (pw1 !== pw2) { setMsg("Passwords do not match."); return; }
+    setBusy(true); setMsg("");
+    try {
+      await window.storage.updatePassword(pw1);
+      setMsg("Password updated — redirecting to sign in…");
+      try { showToast("Password updated — sign in with your new password"); } catch {}
+      try { await window.storage.signOut(); } catch {}
+      setTimeout(() => {
+        try { window.history.replaceState(null, "", window.location.pathname); } catch {}
+        window.location.reload();
+      }, 900);
+    } catch (err) {
+      const low = String(err.message || "").toLowerCase();
+      if (low.includes("expired") || low.includes("invalid")) setMsg("This reset link expired or was already used — request a new one from the login screen → Forgot password → Email.");
+      else setMsg(err.message || "Could not update password.");
+    } finally { setBusy(false); }
+  };
+  return (
+    <div className="rlm-login-screen">
+      <div className="rlm-login-card" style={{ maxWidth: 460, gridTemplateColumns: "1fr" }}>
+        <div className="rlm-login-form">
+          <div style={{ fontFamily: "var(--font-display)", fontSize: 22, fontWeight: 700, color: "#1B2A28" }}>Set a new password</div>
+          <div style={{ fontSize: 13, color: "#5b6663", marginBottom: 12 }}>You opened the reset link from your email. Enter a new password below (Supabase only — no SMS needed).</div>
+          <form onSubmit={submit}>
+            <div className="rlm-field"><label className="rlm-label">New password (≥6 chars)</label>
+              <div className="rlm-pass-wrap">
+                <input className="rlm-input" type={show ? "text" : "password"} value={pw1} onChange={e=>setPw1(e.target.value)} placeholder="New password" autoComplete="new-password" />
+                <button type="button" className="rlm-eye-btn" tabIndex={-1} onClick={()=>setShow(v=>!v)}>{show ? <EyeOff size={18}/> : <Eye size={18}/>}</button>
+              </div>
+            </div>
+            <div className="rlm-field"><label className="rlm-label">Confirm new password</label><input className="rlm-input" type={show ? "text" : "password"} value={pw2} onChange={e=>setPw2(e.target.value)} placeholder="Repeat new password" autoComplete="new-password" /></div>
+            {msg && <div style={{ background: "#FAF8F3", border: "1px solid var(--line)", padding: "8px 10px", borderRadius: 6, fontSize: 12, marginBottom: 10 }}>{msg}</div>}
+            <button type="submit" className="rlm-btn rlm-btn-primary" style={{ width: "100%", justifyContent: "center", padding: 10 }} disabled={busy}>{busy ? "Saving…" : "Save new password"}</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function LoginGate({ session, showToast, saveTenant, tenants = [] }) {
   const [tab, setTab] = useState("admin"); // admin | renter
   const [email, setEmail] = useState(ADMIN_EMAIL);
@@ -572,6 +632,19 @@ function LoginGate({ session, showToast, saveTenant, tenants = [] }) {
   const [mode, setMode] = useState("signin");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [showAdminPass, setShowAdminPass] = useState(false);
+  const [showRenterPass, setShowRenterPass] = useState(false);
+  // Forgot-password panel (email link + PH SMS code)
+  const [showReset, setShowReset] = useState(false);
+  const [resetTab, setResetTab] = useState("email"); // email | phone
+  const [resetEmail, setResetEmail] = useState("");
+  const [resetPhone, setResetPhone] = useState("");
+  const [otpSentTo, setOtpSentTo] = useState("");
+  const [otp, setOtp] = useState("");
+  const [newPass, setNewPass] = useState("");
+  const [showNewPass, setShowNewPass] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetMsg, setResetMsg] = useState("");
   const cloudEnabled = window.storage?.isCloudEnabled;
 
   const submitAdmin = async (e) => {
@@ -611,8 +684,9 @@ function LoginGate({ session, showToast, saveTenant, tenants = [] }) {
       const raw = err.message || "Auth failed";
       if (isNetworkError(raw)) setError("Failed to fetch — cannot reach Supabase. VITE_SUPABASE_URL is " + (import.meta.env.VITE_SUPABASE_URL || "missing") + ". Copy correct URL + anon key from Dashboard → Settings → API, then restart dev server (npm run dev).");
       else if (isKeyError(raw)) setError("Invalid API key — .env URL/key mismatch. Copy BOTH Project URL and anon public key from Dashboard → Settings → API, paste into .env, then restart dev server.");
-      else if (m.includes("email not confirmed")) setError("Email not confirmed — disable Confirm email in Dashboard → Auth → Configuration → Email, or confirm the user in Dashboard → Auth → Users.");
-      else if (m.includes("invalid login") || m.includes("invalid credentials")) setError("Invalid email or password. If you just created the account, sign in again or disable email confirmation in Supabase Auth settings.");
+      else if (m.includes("email not confirmed")) setError("Email not confirmed — this account was created while Confirm email was ON. Either click the confirmation link in your inbox, or in Supabase Dashboard → Auth → Users → open bedarooms@gmail.com → Confirm email, then sign in again. (Turning Confirm email OFF later does NOT auto-confirm existing users.)");
+      else if (m.includes("invalid login") || m.includes("invalid credentials")) setError("Invalid email or password for THIS Supabase project (" + (import.meta.env.VITE_SUPABASE_URL || "URL missing") + "). Causes: (1) wrong password, (2) account was created on a DIFFERENT project, (3) account not confirmed yet. Fix: Dashboard → Auth → Users → check bedarooms@gmail.com exists + Confirmed. If missing, use Sign up. If you forgot the password, use Forgot password below.");
+      else if (m.includes("user already registered") || m.includes("already registered")) { setError("This email already has an account — switch to Sign in. If the password fails, use Forgot password below or reset it in Dashboard → Auth → Users."); }
       else setError(raw);
     }
     finally { setBusy(false); }
@@ -826,9 +900,19 @@ function LoginGate({ session, showToast, saveTenant, tenants = [] }) {
   };
 
   return (
-    <div style={{ minHeight:"100dvh", display:"flex", alignItems:"center", justifyContent:"center", background:"#EFEDE3", padding:20, fontFamily:"var(--font-body, sans-serif)" }}>
-      <div style={{ background:"white", border:"1px solid var(--line)", borderRadius:10, padding:24, maxWidth:400, width:"100%", boxShadow:"0 8px 30px rgba(0,0,0,0.08)" }}>
-        <div style={{ fontFamily:"var(--font-display)", fontSize:22, fontWeight:700, color:"#1B2A28" }}>BeDa Rooms</div>
+    <div className="rlm-login-screen">
+      <div className="rlm-login-card">
+        <div className="rlm-login-photo">
+          <div>
+            <div className="rlm-login-photo-caption">BeDa Rooms</div>
+            <div className="rlm-login-photo-sub">Cozy stays, on-time rent — manage tenants, dues &amp; receipts in one place.</div>
+          </div>
+        </div>
+        <div className="rlm-login-form">
+        <div style={{ display:"flex", alignItems:"center", gap:10, marginBottom:4 }}>
+          <img src="/favicon-32.png" alt="BeDa Rooms logo" style={{ width:38, height:38, borderRadius:11, objectFit:"cover", boxShadow:"0 4px 14px rgba(20,32,31,.25)" }} />
+          <div style={{ fontFamily:"var(--font-display)", fontSize:22, fontWeight:700, color:"#1B2A28" }}>Welcome back</div>
+        </div>
         <div style={{ fontSize:13, color:"#5b6663", marginBottom:12 }}>Choose how to sign in — Admin (owner) or Renter (email).</div>
         <div style={{ display:"flex", gap:8, marginBottom:16 }}>
           <button onClick={()=>{ setTab("admin"); setError(""); }} className={tab==="admin" ? "rlm-btn rlm-btn-primary" : "rlm-btn rlm-btn-ghost"} style={{ flex:1, justifyContent:"center" }}>Admin</button>
@@ -844,7 +928,7 @@ function LoginGate({ session, showToast, saveTenant, tenants = [] }) {
             let anonRef = "";
             try { anonRef = JSON.parse(atob(key.split(".")[1].replace(/-/g,"+").replace(/_/g,"/"))).ref || ""; } catch {}
             if (anonRef && urlRef && anonRef !== urlRef) {
-              return <div style={{ background:"#F6E3DE", border:"1px solid var(--rust)", borderRadius:6, padding:10, fontSize:12, marginBottom:12, color:"var(--rust)" }}><strong>.env mismatch:</strong> URL is <code>{urlRef}</code> but anon key is for <code>{anonRef}</code> — will cause <strong>Invalid API key / Failed to fetch</strong>. Copy correct pair from Supabase Dashboard → Settings → API (Project <code>mpyyiacudehygwwoobojx</code>), paste into <code>.env</code>, restart <code>npm run dev</code>. Admin sign-in requires Supabase — create the user in Dashboard → Auth → Users first.</div>;
+              return <div style={{ background:"#F6E3DE", border:"1px solid var(--rust)", borderRadius:6, padding:10, fontSize:12, marginBottom:12, color:"var(--rust)" }}><strong>.env mismatch:</strong> URL is <code>{urlRef}</code> but anon key is for <code>{anonRef}</code> — will cause <strong>Invalid API key / Failed to fetch</strong>. Copy correct pair from Supabase Dashboard → Settings → API (Project <code>{urlRef}</code>), paste into <code>.env</code>, restart <code>npm run dev</code>. Admin sign-in requires Supabase — the user must exist in Dashboard → Auth → Users of THIS project.</div>;
             }
           } catch {}
           return null;
@@ -852,12 +936,31 @@ function LoginGate({ session, showToast, saveTenant, tenants = [] }) {
         {tab==="admin" ? (
           <form onSubmit={submitAdmin}>
             <div className="rlm-field"><label className="rlm-label">Admin Email</label><input className="rlm-input" type="email" required value={email} onChange={e=>setEmail(e.target.value)} placeholder="bedarooms@gmail.com" autoComplete="email" /></div>
-            <div className="rlm-field"><label className="rlm-label">Password</label><input className="rlm-input" type="password" required value={password} onChange={e=>setPassword(e.target.value)} placeholder="••••••••" autoComplete={mode==="signin"?"current-password":"new-password"} /></div>
+            <div className="rlm-field"><label className="rlm-label">Password</label>
+              <div className="rlm-pass-wrap">
+                <input className="rlm-input" type={showAdminPass ? "text" : "password"} required value={password} onChange={e=>setPassword(e.target.value)} placeholder="••••••••" autoComplete={mode==="signin"?"current-password":"new-password"} />
+                <button type="button" className="rlm-eye-btn" tabIndex={-1} aria-label={showAdminPass ? "Hide password" : "Show password"} onClick={()=>setShowAdminPass(v=>!v)}>{showAdminPass ? <EyeOff size={18}/> : <Eye size={18}/>}</button>
+              </div>
+            </div>
             {error && <div style={{ background:"#F6E3DE", border:"1px solid var(--rust)", color:"var(--rust)", padding:"8px 10px", borderRadius:4, fontSize:12, marginBottom:10 }}>{error}</div>}
             <button type="submit" className="rlm-btn rlm-btn-primary" style={{ width:"100%", justifyContent:"center", padding:"10px" }} disabled={busy}>{busy ? "Please wait…" : mode==="signup" ? "Create admin account" : "Sign in as Admin"}</button>
-            <div style={{ display:"flex", justifyContent:"center", marginTop:10 }}>
+            <div style={{ display:"flex", justifyContent:"center", marginTop:10, gap:6, flexWrap:"wrap" }}>
               <button type="button" className="rlm-btn rlm-btn-ghost" style={{ fontSize:12, padding:"6px 10px" }} onClick={()=>{ setMode(mode==="signup"?"signin":"signup"); setError(""); }}>{mode==="signup" ? "Have an account? Sign in" : "Need an account? Sign up"}</button>
             </div>
+            {mode==="signin" && (
+              <div style={{ display:"flex", justifyContent:"center", marginTop:6, gap:6, flexWrap:"wrap" }}>
+                <button type="button" className="rlm-btn rlm-btn-ghost" style={{ fontSize:12, padding:"6px 10px" }} onClick={()=>{
+                  setShowReset(v=>!v); setResetMsg(""); setError("");
+                  setResetEmail(String(email).trim().toLowerCase() === ADMIN_EMAIL ? "" : String(email).trim());
+                }}><KeyRound size={13}/> {showReset ? "Close reset" : "Forgot password?"}</button>
+                <button type="button" className="rlm-btn rlm-btn-ghost" style={{ fontSize:12, padding:"6px 10px" }} disabled={busy || !String(email).includes("@")} onClick={async()=>{
+                  setBusy(true); setError("");
+                  try { await window.storage.resendConfirmation(String(email).trim().toLowerCase()); showToast("Confirmation email re-sent — check inbox/spam"); }
+                  catch (err) { setError(err.message || "Resend failed — user may already be confirmed"); }
+                  finally { setBusy(false); }
+                }}>Resend confirmation</button>
+              </div>
+            )}
           </form>
         ) : (
           <form onSubmit={submitRenter}>
@@ -869,16 +972,86 @@ function LoginGate({ session, showToast, saveTenant, tenants = [] }) {
             ) : (
               <div className="rlm-field"><label className="rlm-label">Email or phone number</label><input className="rlm-input" required value={renterId} onChange={e=>setRenterId(e.target.value)} placeholder="you@example.com or 09xx xxx xxxx" autoComplete="username" /></div>
             )}
-            <div className="rlm-field"><label className="rlm-label">Password</label><input className="rlm-input" type="password" required value={renterPass} onChange={e=>setRenterPass(e.target.value)} placeholder="Create or enter password (≥6 chars)" /></div>
+            <div className="rlm-field"><label className="rlm-label">Password</label>
+              <div className="rlm-pass-wrap">
+                <input className="rlm-input" type={showRenterPass ? "text" : "password"} required value={renterPass} onChange={e=>setRenterPass(e.target.value)} placeholder="Create or enter password (≥6 chars)" autoComplete={mode==="signin"?"current-password":"new-password"} />
+                <button type="button" className="rlm-eye-btn" tabIndex={-1} aria-label={showRenterPass ? "Hide password" : "Show password"} onClick={()=>setShowRenterPass(v=>!v)}>{showRenterPass ? <EyeOff size={18}/> : <Eye size={18}/>}</button>
+              </div>
+            </div>
             {error && <div style={{ background:"#F6E3DE", border:"1px solid var(--rust)", color:"var(--rust)", padding:"8px 10px", borderRadius:4, fontSize:12, marginBottom:10 }}>{error}</div>}
             <button type="submit" className="rlm-btn rlm-btn-primary" style={{ width:"100%", justifyContent:"center", padding:"10px" }} disabled={busy}>{busy ? "Please wait…" : mode==="signup" ? "Create renter account" : "Sign in as Renter"}</button>
-            <div style={{ display:"flex", justifyContent:"center", marginTop:10 }}>
+            <div style={{ display:"flex", justifyContent:"center", marginTop:10, gap:6, flexWrap:"wrap" }}>
               <button type="button" className="rlm-btn rlm-btn-ghost" style={{ fontSize:12, padding:"6px 10px" }} onClick={()=>{ setMode(mode==="signup"?"signin":"signup"); setError(""); }}>{mode==="signup" ? "Have an account? Sign in" : "New renter? Create account"}</button>
+              {mode==="signin" && (
+                <button type="button" className="rlm-btn rlm-btn-ghost" style={{ fontSize:12, padding:"6px 10px" }} onClick={()=>{ setShowReset(v=>!v); setResetMsg(""); setError(""); }}><KeyRound size={13}/> {showReset ? "Close reset" : "Forgot password?"}</button>
+              )}
             </div>
             <div style={{ fontSize:11, color:"#5b6663", textAlign:"center", marginTop:8 }}>Use the email admin saved under your tenant record — or your phone number. Your phone must match the Contact number admin saved for you in Tenants. You’ll then see your ID, contract, and payment history including advance/deposit.</div>
           </form>
         )}
+        {showReset && (
+          <div style={{ marginTop:12, border:"1px solid var(--line)", borderRadius:10, padding:12, background:"#FAF8F3" }}>
+            <div style={{ fontWeight:700, fontSize:13, marginBottom:8 }}><KeyRound size={13}/> Reset password — code sent to email or phone</div>
+            <div style={{ display:"flex", gap:6, marginBottom:10 }}>
+              <button type="button" onClick={()=>{ setResetTab("email"); setResetMsg(""); }} className={resetTab==="email" ? "rlm-btn rlm-btn-primary" : "rlm-btn rlm-btn-ghost"} style={{ flex:1, justifyContent:"center", fontSize:12 }}><Mail size={13}/> Email</button>
+              <button type="button" onClick={()=>{ setResetTab("phone"); setResetMsg(""); }} className={resetTab==="phone" ? "rlm-btn rlm-btn-primary" : "rlm-btn rlm-btn-ghost"} style={{ flex:1, justifyContent:"center", fontSize:12 }}><Smartphone size={13}/> SMS code</button>
+            </div>
+            {resetTab==="email" ? (
+              <div>
+                <div className="rlm-field"><label className="rlm-label">Account email</label><input className="rlm-input" type="email" value={resetEmail} onChange={e=>setResetEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" /></div>
+                <button type="button" className="rlm-btn rlm-btn-primary" style={{ width:"100%", justifyContent:"center" }} disabled={resetBusy || !String(resetEmail).includes("@")} onClick={async()=>{
+                  setResetBusy(true); setResetMsg("");
+                  try { await window.storage.resetPassword(String(resetEmail).trim().toLowerCase()); setResetMsg("Reset link sent to " + resetEmail + " — click it within 1 hour and you'll land back here to set a new password. Check spam too."); }
+                  catch (err) { setResetMsg("Failed: " + (err.message || "unknown error")); }
+                  finally { setResetBusy(false); }
+                }}>{resetBusy ? "Sending…" : "Send reset link"}</button>
+                <div style={{ fontSize:11, color:"#5b6663", marginTop:6 }}>Needs a working email sender in Supabase. If no email arrives, ask admin to reset it in Dashboard → Auth → Users.</div>
+              </div>
+            ) : (
+              <div>
+                {!otpSentTo ? (
+                  <div>
+                    <div className="rlm-field"><label className="rlm-label">Phone number (09xx xxx xxxx)</label><input className="rlm-input" type="tel" value={resetPhone} onChange={e=>setResetPhone(e.target.value)} placeholder="09xx xxx xxxx" autoComplete="tel" /></div>
+                    <button type="button" className="rlm-btn rlm-btn-primary" style={{ width:"100%", justifyContent:"center" }} disabled={resetBusy || String(resetPhone).replace(/\D/g,"").length < 10} onClick={async()=>{
+                      setResetBusy(true); setResetMsg("");
+                      try {
+                        const r = await window.storage.sendPhoneOtp(resetPhone);
+                        setOtpSentTo(r.phone || resetPhone);
+                        setResetMsg("Code sent via SMS to " + (r.phone || resetPhone) + " — enter it below with your new password.");
+                      } catch (err) { setResetMsg("Failed: " + (err.message || "unknown error") + " — enable Phone provider + Twilio in Supabase Dashboard → Auth → Providers → Phone."); }
+                      finally { setResetBusy(false); }
+                    }}>{resetBusy ? "Sending…" : "Send SMS code"}</button>
+                    <div style={{ fontSize:11, color:"#5b6663", marginTop:6 }}>Requires Phone auth enabled in Supabase (Twilio). See setup steps below.</div>
+                  </div>
+                ) : (
+                  <div>
+                    <div style={{ fontSize:12, marginBottom:8 }}>Code sent to <strong>{otpSentTo}</strong> <button type="button" className="rlm-btn rlm-btn-ghost" style={{ fontSize:11, padding:"2px 8px" }} onClick={()=>{ setOtpSentTo(""); setOtp(""); setResetMsg(""); }}>change</button></div>
+                    <div className="rlm-field"><label className="rlm-label">6-digit SMS code</label><input className="rlm-input" inputMode="numeric" maxLength={6} value={otp} onChange={e=>setOtp(e.target.value.replace(/\D/g,"").slice(0,6))} placeholder="123456" autoComplete="one-time-code" /></div>
+                    <div className="rlm-field"><label className="rlm-label">New password (≥6 chars)</label>
+                      <div className="rlm-pass-wrap">
+                        <input className="rlm-input" type={showNewPass ? "text" : "password"} value={newPass} onChange={e=>setNewPass(e.target.value)} placeholder="New password" autoComplete="new-password" />
+                        <button type="button" className="rlm-eye-btn" tabIndex={-1} aria-label={showNewPass ? "Hide password" : "Show password"} onClick={()=>setShowNewPass(v=>!v)}>{showNewPass ? <EyeOff size={18}/> : <Eye size={18}/>}</button>
+                      </div>
+                    </div>
+                    <button type="button" className="rlm-btn rlm-btn-primary" style={{ width:"100%", justifyContent:"center" }} disabled={resetBusy || otp.length < 6 || newPass.length < 6} onClick={async()=>{
+                      setResetBusy(true); setResetMsg("");
+                      try {
+                        await window.storage.verifyPhoneOtp(otpSentTo, otp, newPass);
+                        setResetMsg("Password updated — close this panel and sign in with your new password.");
+                        try { showToast("Password updated — sign in now"); } catch {}
+                        setOtp(""); setNewPass(""); setOtpSentTo("");
+                      } catch (err) { setResetMsg("Failed: " + (err.message || "wrong/expired code")); }
+                      finally { setResetBusy(false); }
+                    }}>{resetBusy ? "Verifying…" : "Verify code & set password"}</button>
+                  </div>
+                )}
+              </div>
+            )}
+            {resetMsg && <div style={{ fontSize:12, marginTop:8, background:"white", border:"1px solid var(--line)", borderRadius:6, padding:"8px 10px" }}>{resetMsg}</div>}
+          </div>
+        )}
         <div style={{ fontSize:11, color:"#5b6663", textAlign:"center", marginTop:12 }}>Admin sees all tenants & yearly income. Renters see only their own rental info.</div>
+        </div>
       </div>
     </div>
   );
@@ -1064,6 +1237,15 @@ export default function RoomRentalManager() {
   const pwa = usePWA();
   const sw = useSWUpdate();
   const { session, authLoading, cloudEnabled, clearAdmin } = useSupabaseAuth();
+  // Password-recovery mode: user clicked the Supabase email link.
+  const [recovering, setRecovering] = useState(() => isRecoveryUrl());
+  useEffect(() => {
+    if (!supabase) return;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "PASSWORD_RECOVERY") setRecovering(true);
+    });
+    return () => subscription.unsubscribe();
+  }, []);
   const [tab, setTab] = useState(() => {
     const hash = (typeof location !== "undefined" && location.hash.replace("#","")) || "";
     const ls = (()=>{ try{ return localStorage.getItem(TAB_KEY);}catch{return null}})();
@@ -1386,6 +1568,10 @@ export default function RoomRentalManager() {
   ];
 
   // Auth gate — nobody can open the PWA without signing in when cloud is enabled
+  // Recovery links take priority: show set-new-password even with a session.
+  if (recovering) {
+    return <RecoveryScreen showToast={showToast} />;
+  }
   if (cloudEnabled && authLoading) {
     return (
       <div style={{ minHeight:"100dvh", display:"flex", alignItems:"center", justifyContent:"center", background:"#EFEDE3", fontFamily:"sans-serif", color:"#1B2A28", flexDirection:"column", gap:12 }}>
@@ -1484,7 +1670,7 @@ export default function RoomRentalManager() {
 
       {/* Sidebar */}
       <nav className={`rlm-sidebar no-print ${drawerOpen ? "open" : ""}`} aria-label="Main navigation" id="rlm-sidebar">
-        <div className="rlm-brand">BeDa Rooms<span>Rental Management • v{APP_VERSION}</span></div>
+        <div className="rlm-brand"><img className="rlm-logo" src="/favicon-32.png" alt="BeDa Rooms logo" />BeDa Rooms<span>Rental Management • v{APP_VERSION}</span></div>
         {navItems.map(({ id, label, Icon }) => (
           <button
             key={id}
