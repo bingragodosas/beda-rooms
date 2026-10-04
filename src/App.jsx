@@ -510,7 +510,7 @@ function AuthPanel({ session, showToast }) {
     if (isLocalOnlySession(session)) {
       return (
         <div style={{ background:"#FFF3CD", border:"1px solid #FFE69C", borderRadius:6, padding:12, marginBottom:16, fontSize:13, display:"flex", justifyContent:"space-between", alignItems:"center", flexWrap:"wrap", gap:8 }}>
-          <span><strong>Local mode — NOT synced to Supabase</strong> ({session.user.email}). Sign out and sign in with your Supabase account to sync tenants, payments &amp; ID photos to the cloud.</span>
+          <span><strong>Local mode — NOT synced to Supabase</strong>. Sign out and sign in with your Supabase account to sync tenants, payments &amp; ID photos to the cloud.</span>
           <button type="button" className="rlm-btn rlm-btn-ghost" style={{ padding:"6px 10px" }} onClick={async()=>{
             try { localStorage.removeItem(ADMIN_KEY); localStorage.removeItem(RENTER_KEY); } catch {}
             try { await window.storage.signOut(); } catch {}
@@ -522,7 +522,7 @@ function AuthPanel({ session, showToast }) {
     }
     return (
       <div style={{ background:"#E8F5E9", border:"1px solid #A5D6A7", borderRadius:6, padding:12, marginBottom:16, fontSize:13, display:"flex", justifyContent:"space-between", alignItems:"center", flexWrap:"wrap", gap:8 }}>
-        <span>Supabase ✓ <strong>{session.user.email}</strong> — synced ({String(session.user.id||"").slice(0,8)}…)</span>
+        <span>Supabase ✓ <strong>Synced</strong> — cloud backup on</span>
         <button type="button" className="rlm-btn rlm-btn-ghost" style={{ padding:"6px 10px" }} onClick={async()=>{
           try { localStorage.removeItem(ADMIN_KEY); localStorage.removeItem(RENTER_KEY); } catch {}
           try { await window.storage.signOut(); } catch {}
@@ -1667,13 +1667,6 @@ export default function RoomRentalManager() {
            {session?.user && <span style={{ fontSize:11, background:"rgba(255,255,255,0.15)", padding:"4px 8px", borderRadius:4 }} title={session.user.email}>{session.user.email.split("@")[0]}</span>}
            {!online && <span style={{ fontSize:11, background:"rgba(255,255,255,0.15)", padding:"4px 8px", borderRadius:4, display:"inline-flex", alignItems:"center", gap:4 }}><WifiOff size={12}/> Offline</span>}
            {pwa.canInstall && <button type="button" onClick={pwa.prompt} style={{ background:"var(--brass)", color:"white", border:"none" }}><Smartphone size={14}/> Install</button>}
-           {session?.user && <button type="button" onClick={async()=>{
-             try { localStorage.removeItem(ADMIN_KEY); localStorage.removeItem(RENTER_KEY); } catch {}
-             try { await Promise.race([window.storage.signOut(), new Promise((_,rej)=>setTimeout(()=>rej(new Error("t")), 3500))]); } catch {}
-             try { await clearAdmin?.(); } catch {}
-             try { showToast("Signed out"); } catch {}
-             window.location.reload();
-           }} style={{ background:"rgba(255,255,255,0.12)", color:"white", border:"1px solid rgba(255,255,255,0.2)", padding:"4px 8px", borderRadius:4, display:"inline-flex", alignItems:"center", gap:4, cursor:"pointer", position:"relative", zIndex:1 }}><LogOut size={12}/> Sign out</button>}
          </div>
       </div>
 
