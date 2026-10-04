@@ -910,7 +910,7 @@ function LoginGate({ session, showToast, saveTenant, tenants = [] }) {
         </div>
         <div className="rlm-login-form">
         <div style={{ display:"flex", alignItems:"center", gap:10, marginBottom:4 }}>
-          <img src="/favicon-32.png" alt="BeDa Rooms logo" style={{ width:38, height:38, borderRadius:"50%", objectFit:"cover", boxShadow:"0 4px 14px rgba(20,32,31,.25)" }} />
+          <img src="/favicon-32.png?v=4" alt="BeDa Rooms logo" style={{ width:38, height:38, borderRadius:"50%", objectFit:"cover", boxShadow:"0 4px 14px rgba(20,32,31,.25)" }} />
           <div style={{ fontFamily:"var(--font-display)", fontSize:22, fontWeight:700, color:"#1B2A28" }}>Welcome back</div>
         </div>
         <div style={{ fontSize:13, color:"#5b6663", marginBottom:12 }}>Choose how to sign in — Admin (owner) or Renter (email).</div>
@@ -1183,7 +1183,7 @@ function RenterPortal({ tenants, payments, settings, session, showToast, clearAd
   <div style={{ textAlign:"center", marginBottom:8 }}>
     <div style={{ fontFamily:"var(--font-display)", fontWeight:700, textAlign:"center", marginBottom:6 }}>ROOM RENTAL AGREEMENT</div>
     <img
-      src="/favicon-32.png?v=3"
+      src="/favicon-32.png?v=4"
       alt="BeDa Rooms logo"
       style={{ width:32, height:32, display:"block", margin:"0 auto 8px", borderRadius:"50%" }}
       onError={(e) => { e.currentTarget.style.display = "none"; const sib = e.currentTarget.nextElementSibling; if (sib) sib.style.display = "block"; }}
@@ -1679,7 +1679,7 @@ export default function RoomRentalManager() {
 
       {/* Sidebar */}
       <nav className={`rlm-sidebar no-print ${drawerOpen ? "open" : ""}`} aria-label="Main navigation" id="rlm-sidebar">
-        <div className="rlm-brand"><img className="rlm-logo" src="/favicon-32.png" alt="BeDa Rooms logo" />BeDa Rooms<span>Rental Management • v{APP_VERSION}</span></div>
+        <div className="rlm-brand"><img className="rlm-logo" src="/favicon-32.png?v=4" alt="BeDa Rooms logo" />BeDa Rooms<span>Rental Management • v{APP_VERSION}</span></div>
         {navItems.map(({ id, label, Icon }) => (
           <button
             key={id}
