@@ -1664,7 +1664,7 @@ export default function RoomRentalManager() {
           <span style={{ fontFamily:"var(--font-display)", fontWeight:600 }}>BeDa Rooms</span>
         </div>
         <div style={{ display:"flex", alignItems:"center", gap:8 }}>
-           {session?.user && <span style={{ fontSize:11, background:"rgba(255,255,255,0.15)", padding:"4px 8px", borderRadius:4 }} title={session.user.email}>{session.user.email.split("@")[0]}</span>}
+           {session?.user && <span style={{ fontSize:11, background:"rgba(255,255,255,0.15)", padding:"4px 8px", borderRadius:4 }}>Admin</span>}
            {!online && <span style={{ fontSize:11, background:"rgba(255,255,255,0.15)", padding:"4px 8px", borderRadius:4, display:"inline-flex", alignItems:"center", gap:4 }}><WifiOff size={12}/> Offline</span>}
            {pwa.canInstall && <button type="button" onClick={pwa.prompt} style={{ background:"var(--brass)", color:"white", border:"none" }}><Smartphone size={14}/> Install</button>}
          </div>
@@ -1704,7 +1704,7 @@ export default function RoomRentalManager() {
            <div style={{ display:"flex", alignItems:"center", gap:6, marginBottom:6 }}>
              <Home size={12}/> {tenants.length} tenant{tenants.length===1?"":"s"} • {online ? "Online" : "Offline"}
            </div>
-            <div style={{ opacity:0.7 }}>{cloudEnabled ? (isCloudSession(session) ? `Supabase ✓ ${session.user.email}` : "Local only — not synced") : "Local only"}</div>
+            <div style={{ opacity:0.7 }}>{cloudEnabled ? (isCloudSession(session) ? "Supabase ✓ Synced" : "Local only — not synced") : "Local only"}</div>
            <div style={{ opacity:0.7 }}>{pwa.isStandalone ? "Installed ✓" : "Add to Home Screen for offline use"}</div>
          </div>
       </nav>
@@ -1754,7 +1754,7 @@ export default function RoomRentalManager() {
             <strong>⚠️ Saved in this browser only — NOT on your phone yet</strong>
             {syncStatus.detail ? <> ({syncStatus.detail})</> : null}
             <br />
-            To see tenants on your phone: 1) stay signed in as the <strong>same Admin email</strong> on both devices ({session?.user?.email || "—"}),
+            To see tenants on your phone: 1) stay signed in as Admin on both devices,
             2) make sure you're online, 3) tap <strong>Sync now</strong>. If it keeps failing, check <code>.env</code> Supabase URL/key, run <code>supabase/SETUP-ALL.sql</code> once, and redeploy.
             <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
               <button type="button" className="rlm-btn rlm-btn-primary" style={{ padding: "6px 12px" }} onClick={syncNow}><RefreshCw size={14} /> Sync now ({tenants.length} tenant{tenants.length === 1 ? "" : "s"})</button>
@@ -1764,7 +1764,7 @@ export default function RoomRentalManager() {
         )}
         {syncStatus.state === "synced" && tenants.length > 0 && (
           <div className="no-print" style={{ background: "#E8F5E9", border: "1px solid #A5D6A7", color: "#2E7D32", padding: "8px 12px", borderRadius: 4, marginBottom: 12, fontSize: 12 }}>
-            ✓ Synced to cloud as <strong>{session?.user?.email}</strong> — {tenants.length} tenant{tenants.length === 1 ? "" : "s"} will show on your phone when you sign in there with the <strong>same</strong> email.
+            ✓ Synced to cloud — {tenants.length} tenant{tenants.length === 1 ? "" : "s"} will show on your phone when you sign in there as Admin.
           </div>
         )}
 
@@ -1836,11 +1836,11 @@ export default function RoomRentalManager() {
         )}
 
         {tab === "settings" && (
-          <SettingsTab settings={settings} saveSettings={saveSettings} onReset={resetAllData} tenants={tenants} payments={payments} onRestore={restoreBackup} cloudOn={cloudEnabled && isCloudSession(session)} cloudEmail={session?.user?.email} />
+          <SettingsTab settings={settings} saveSettings={saveSettings} onReset={resetAllData} tenants={tenants} payments={payments} onRestore={restoreBackup} cloudOn={cloudEnabled && isCloudSession(session)} />
         )}
 
         <footer className="no-print" style={{ marginTop:32, paddingTop:16, borderTop:"1px solid var(--line)", fontSize:11, color:"#5b6663", fontFamily:"var(--font-mono)", display:"flex", justifyContent:"space-between", flexWrap:"wrap", gap:8 }}>
-           <span>BeDa Rooms v{APP_VERSION} • PWA offline-ready • {cloudEnabled ? (isCloudSession(session) ? `Supabase ✓ synced as ${session.user.email}` : "Local only — sign in with Supabase to sync") : "Local only"}</span>
+           <span>BeDa Rooms v{APP_VERSION} • PWA offline-ready • {cloudEnabled ? (isCloudSession(session) ? "Supabase ✓ synced" : "Local only — sign in with Supabase to sync") : "Local only"}</span>
            <span>{tenants.length} tenants • {Object.keys(payments).length} payment ledgers</span>
          </footer>
       </div>
@@ -3554,7 +3554,7 @@ function ContractTab({ tenants, settings, selectedTenant, selectedTenantId, setS
   );
 }
 
-function SettingsTab({ settings, saveSettings, onReset, tenants, payments, onRestore, cloudOn, cloudEmail }) {
+function SettingsTab({ settings, saveSettings, onReset, tenants, payments, onRestore, cloudOn }) {
   const [form, setForm] = useState(settings);
   const [confirmingReset, setConfirmingReset] = useState(false);
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
@@ -3596,7 +3596,7 @@ function SettingsTab({ settings, saveSettings, onReset, tenants, payments, onRes
         <h3 style={{ marginTop: 0, fontFamily: "var(--font-display)" }}>Backup & restore</h3>
         {cloudOn ? (
           <p style={{ fontSize: 13, color: "#2E7D32", background:"#E8F5E9", border:"1px solid #A5D6A7", borderRadius:4, padding:"8px 12px" }}>
-            ✓ <strong>Synced to Supabase</strong>{cloudEmail ? <> as <strong>{cloudEmail}</strong></> : null} — tenants, payments &amp; settings save to your backend, plus ID photos to the <code>renter-ids</code> bucket. This device also keeps an offline copy. Backups below are optional safety copies.
+            ✓ <strong>Synced to Supabase</strong> — tenants, payments &amp; settings save to your backend, plus ID photos to the <code>renter-ids</code> bucket. This device also keeps an offline copy. Backups below are optional safety copies.
           </p>
         ) : (
           <p style={{ fontSize: 13, color: "#5b6663" }}>
