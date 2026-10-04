@@ -1181,12 +1181,12 @@ function RenterPortal({ tenants, payments, settings, session, showToast, clearAd
               <p style={{ fontSize:13, color:"#5b6663" }}>Your signed rental agreement (read-only).</p>
 <div className="rlm-printable" style={{ border:"1px solid var(--line)", borderRadius:6, padding:16, background:"white", fontSize:13, lineHeight:1.6 }}>
   <div style={{ textAlign:"center", marginBottom:8 }}>
-    <div style={{ fontFamily:"var(--font-display)", fontWeight:700, textAlign:center, marginBottom:6 }}>ROOM RENTAL AGREEMENT</div>
-    <img 
-      src="/favicon-32.png" 
-      alt="BeDa Rooms logo" 
-      style={{ width:32, height:32, margin:"0 auto 8px", borderRadius:50 }} 
-      onError="this.style.display='none'; this.nextSibling.style.display='block'" 
+    <div style={{ fontFamily:"var(--font-display)", fontWeight:700, textAlign:"center", marginBottom:6 }}>ROOM RENTAL AGREEMENT</div>
+    <img
+      src="/favicon-32.png?v=3"
+      alt="BeDa Rooms logo"
+      style={{ width:32, height:32, display:"block", margin:"0 auto 8px", borderRadius:"50%" }}
+      onError={(e) => { e.currentTarget.style.display = "none"; const sib = e.currentTarget.nextElementSibling; if (sib) sib.style.display = "block"; }}
     />
     <span style={{ display:"none", fontFamily:"var(--font-display)", fontWeight:700, color:"var(--ink)" }}>BeDa Rooms</span>
   </div>

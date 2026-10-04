@@ -66,13 +66,14 @@ button { touch-action: manipulation; font-family: inherit; }
   min-height: 100dvh;
   display: flex;
   align-items: stretch;
-  background:
-    url("/login-bg.jpg") center/round fixed,
-    radial-gradient(1100px 520px at 8% -8%, rgba(209,169,97,.16), transparent 60%),
-    radial-gradient(900px 480px at 105% 5%, rgba(46,125,82,.12), transparent 60%),
-    radial-gradient(700px 500px at 50% 110%, rgba(20,32,31,.06), transparent 60%),
-    var(--paper);
   background-color: var(--paper);
+  background-image:
+    linear-gradient(rgba(244,242,235,.93), rgba(244,242,235,.95)),
+    url("/login-bg.jpg");
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-attachment: fixed;
 }
 
 /* ---- Sidebar (desktop glass dark, mobile drawer) ---- */
