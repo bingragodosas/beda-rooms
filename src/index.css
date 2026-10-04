@@ -714,7 +714,7 @@ table.rlm-table tr:last-child td { border-bottom: none; }
 @media print {
   .no-print { display: none !important; }
   body { background: white; }
-  .rlm-app { display: block; }
+  .rlm-app { display: block; background: var(--paper) !important; }
   .rlm-main, .rd-dashboard { padding: 0; max-width: 100%; }
   .rlm-sidebar, .rlm-topbar, .rlm-toast, .rd-toast, .rlm-offline-bar, .rl-offline-bar, .rlm-update-banner, .rlm-install-banner,
   .rd-header-actions, .rd-action-btn, .rd-actions { display: none !important; }
