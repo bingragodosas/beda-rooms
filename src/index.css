@@ -92,7 +92,7 @@ button { touch-action: manipulation; font-family: inherit; }
   color: #F4F1E8;
   background:
     radial-gradient(420px 220px at 20% 0%, rgba(209,169,97,.22), transparent 65%),
-    linear-gradient(180deg, #0E1B1A 0%, #162826 60%, #12211F 100%);
+    linear-gradient(180deg, rgba(14,27,26,.88) 0%, rgba(22,40,38,.88) 60%, rgba(18,33,31,.88) 100%);
   border-right: 1px solid rgba(255,255,255,.08);
   box-shadow: inset -1px 0 0 rgba(255,255,255,.04);
   z-index: 50;
@@ -159,8 +159,15 @@ button { touch-action: manipulation; font-family: inherit; }
   height: 60%; width: 4px;
   border-radius: 4px;
   background: linear-gradient(180deg, var(--brass-2), var(--brass));
+  transform-origin: center;
+  animation: rlm-nav-bar .3s var(--ease) both;
 }
 .rlm-nav-item:focus-visible { outline: 2px solid var(--brass-2); outline-offset: 2px; }
+/* press-down feedback while tapping a nav item */
+.rlm-nav-item:active { transform: scale(.96); }
+/* selection animation — replays each time an item becomes active */
+.rlm-nav-item.active { animation: rlm-nav-select .32s var(--ease); }
+.rlm-nav-item.active svg { animation: rlm-nav-icon .4s var(--ease); }
 
 /* ---- Main ---- */
 .rlm-main {
@@ -617,6 +624,21 @@ table.rlm-table tr:last-child td { border-bottom: none; }
 @keyframes rlm-toast-in { from { opacity: 0; transform: translate(-50%, 12px) scale(.97); } to { opacity: 1; transform: translate(-50%, 0) scale(1); } }
 @keyframes rlm-shimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
 @keyframes rlm-shine { 0% { transform: translateX(-100%); } 100% { transform: translateX(100%); } }
+/* side-nav selection effects */
+@keyframes rlm-nav-select {
+  0% { transform: translateX(-8px); background: linear-gradient(135deg, rgba(209,169,97,.05), transparent); }
+  60% { transform: translateX(2px); }
+  100% { transform: translateX(0); }
+}
+@keyframes rlm-nav-icon {
+  0% { transform: scale(.6) rotate(-14deg); opacity: .4; }
+  60% { transform: scale(1.15) rotate(4deg); opacity: 1; }
+  100% { transform: scale(1) rotate(0); }
+}
+@keyframes rlm-nav-bar {
+  from { transform: scaleY(0); opacity: 0; }
+  to { transform: scaleY(1); opacity: 1; }
+}
 @keyframes rd-fadeIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes rd-slideUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes rd-spin { to { transform: rotate(360deg); } }
