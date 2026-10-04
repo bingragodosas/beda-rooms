@@ -1185,10 +1185,10 @@ function RenterPortal({ tenants, payments, settings, session, showToast, clearAd
     <img 
       src="/favicon-32.png" 
       alt="BeDa Rooms logo" 
-      style={{ width:32, height:32, margin:0 auto 8px, borderRadius:50 }} 
+      style={{ width:32, height:32, margin:"0 auto 8px", borderRadius:50 }} 
       onError="this.style.display='none'; this.nextSibling.style.display='block'" 
     />
-    <span style={{ display:"none", fontFamily:"var(--font-display)", fontWeight:700, color:var(--ink) }}>BeDa Rooms</span>
+    <span style={{ display:"none", fontFamily:"var(--font-display)", fontWeight:700, color:"var(--ink)" }}>BeDa Rooms</span>
   </div>
   <div style={{ textAlign:"center", fontSize:11, color:"#5b6663", marginBottom:12 }}>Tenant: {myTenant.name} • {myTenant.room || ""} • {formatDate(myTenant.moveInDate)}</div>
                 <p><strong>Landlord:</strong> {settings.landlordName || "—"} — {settings.landlordAddress || ""}</p>
