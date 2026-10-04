@@ -1179,9 +1179,18 @@ function RenterPortal({ tenants, payments, settings, session, showToast, clearAd
             <div className="rlm-card" style={{ marginTop:16 }}>
               <h3 style={{ marginTop:0, fontFamily:"var(--font-display)" }}>My Contract</h3>
               <p style={{ fontSize:13, color:"#5b6663" }}>Your signed rental agreement (read-only).</p>
-              <div className="rlm-printable" style={{ border:"1px solid var(--line)", borderRadius:6, padding:16, background:"white", fontSize:13, lineHeight:1.6 }}>
-                <div style={{ textAlign:"center", fontFamily:"var(--font-display)", fontWeight:700 }}>ROOM RENTAL AGREEMENT</div>
-                <div style={{ textAlign:"center", fontSize:11, color:"#5b6663", marginBottom:12 }}>Tenant: {myTenant.name} • {myTenant.room || ""} • {formatDate(myTenant.moveInDate)}</div>
+<div className="rlm-printable" style={{ border:"1px solid var(--line)", borderRadius:6, padding:16, background:"white", fontSize:13, lineHeight:1.6 }}>
+  <div style={{ textAlign:"center", marginBottom:8 }}>
+    <div style={{ fontFamily:"var(--font-display)", fontWeight:700, textAlign:center, marginBottom:6 }}>ROOM RENTAL AGREEMENT</div>
+    <img 
+      src="/favicon-32.png" 
+      alt="BeDa Rooms logo" 
+      style={{ width:32, height:32, margin:0 auto 8px, borderRadius:50 }} 
+      onError="this.style.display='none'; this.nextSibling.style.display='block'" 
+    />
+    <span style={{ display:"none", fontFamily:"var(--font-display)", fontWeight:700, color:var(--ink) }}>BeDa Rooms</span>
+  </div>
+  <div style={{ textAlign:"center", fontSize:11, color:"#5b6663", marginBottom:12 }}>Tenant: {myTenant.name} • {myTenant.room || ""} • {formatDate(myTenant.moveInDate)}</div>
                 <p><strong>Landlord:</strong> {settings.landlordName || "—"} — {settings.landlordAddress || ""}</p>
                 <p><strong>Tenant:</strong> {myTenant.name} ({myTenant.idNumber || "—"}) — {myTenant.address || ""}</p>
                 <p><strong>Rent:</strong> {isSemiMonthly(myTenant) ? `${formatMoney(myTenant.monthlyRent, settings.currency)}/mo split 15th & 30th` : `${formatMoney(myTenant.monthlyRent, settings.currency)}/mo due ${ordinal(myTenant.dueDay)}`}</p>
