@@ -2760,16 +2760,16 @@ function AdvanceDepositPanel({ tenant, settings, onSaveTenant, showToast }) {
             </div>
             {rec && !isEditing && <div style={{ fontSize: 13, marginTop: 4 }}>{moveinReceiptSummary(tenant, kind, settings.currency)}</div>}
             {isEditing ? (
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
-                <div className="rlm-field" style={{ flex: "1 1 120px", marginBottom: 0 }}><label className="rlm-label">Amount received *</label><input className="rlm-input" type="number" min="0" step="0.01" value={form.amount} onChange={e => setForm(f => ({ ...f, amount: e.target.value }))} /></div>
-                <div className="rlm-field" style={{ flex: "1 1 130px", marginBottom: 0 }}><label className="rlm-label">Date received *</label><input className="rlm-input" type="date" value={form.date} onChange={e => setForm(f => ({ ...f, date: e.target.value }))} /></div>
-                <div className="rlm-field" style={{ flex: "1 1 120px", marginBottom: 0 }}><label className="rlm-label">Method</label>
+              <div className="rlm-form-grid">
+                <div className="rlm-field"><label className="rlm-label">Amount received *</label><input className="rlm-input" type="number" min="0" step="0.01" value={form.amount} onChange={e => setForm(f => ({ ...f, amount: e.target.value }))} /></div>
+                <div className="rlm-field"><label className="rlm-label">Date received *</label><input className="rlm-input" type="date" value={form.date} onChange={e => setForm(f => ({ ...f, date: e.target.value }))} /></div>
+                <div className="rlm-field"><label className="rlm-label">Method</label>
                   <select className="rlm-select" value={form.method} onChange={e => setForm(f => ({ ...f, method: e.target.value }))}>
                     <option>Cash</option><option>GCash</option><option>Bank Transfer</option><option>Check</option>
                   </select>
                 </div>
-                <div className="rlm-field" style={{ flex: "1 1 130px", marginBottom: 0 }}><label className="rlm-label">OR No. (optional)</label><input className="rlm-input" value={form.orNo} onChange={e => setForm(f => ({ ...f, orNo: e.target.value }))} placeholder="OR-2026-0001" /></div>
-                <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
+                <div className="rlm-field"><label className="rlm-label">OR No. (optional)</label><input className="rlm-input" value={form.orNo} onChange={e => setForm(f => ({ ...f, orNo: e.target.value }))} placeholder="OR-2026-0001" /></div>
+                <div className="rlm-form-grid-actions">
                   <button type="button" className="rlm-btn rlm-btn-primary" style={{ padding: "8px 12px" }} onClick={() => saveReceipt(kind)}>Save receipt</button>
                   <button type="button" className="rlm-btn rlm-btn-ghost" style={{ padding: "8px 12px" }} onClick={() => setEditing(null)}>Cancel</button>
                 </div>
