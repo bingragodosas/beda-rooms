@@ -46,7 +46,24 @@ function getPeriodsForTenant(tenant) {
   if (!tenant.moveInDate) return [];
   const start = new Date(tenant.moveInDate + "T00:00:00");
   let y = start.getFullYear(), m = start.getMonth() + 1;
+  // Twice-a-month rule (mirrors admin): billing starts the first FULL month
+  // after move-in, e.g. Dec 8 move-in → first dues Jan 15 & Jan 30.
+  if (isSemiMonthly(tenant)) {
+    const mo = tenant.moveOutDate ? new Date(tenant.moveOutDate + "T00:00:00") : null;
+    const sameMonthMoveOut = mo && mo.getFullYear() === y && (mo.getMonth() + 1) === m;
+    if (!sameMonthMoveOut) {
+      m++; if (m > 12) { m = 1; y++; }
+    }
+  }
+  let endY, endM;
+  if (tenant.moveOutDate) {
+    const mo = new Date(tenant.moveOutDate + "T00:00:00");
+    endY = mo.getFullYear(); endM = mo.getMonth() + 1;
+  } else {
+    const now = new Date(); endY = now.getFullYear(); endM = now.getMonth() + 1;
+  }
   const now = new Date(); const nowY = now.getFullYear(), nowM = now.getMonth() + 1;
+  if (endY > nowY || (endY === nowY && endM > nowM)) { endY = nowY; endM = nowM; }
   const periods = []; let guard = 0;
   const pushMonth = (yy, mm) => {
     if (isSemiMonthly(tenant)) {
@@ -56,8 +73,8 @@ function getPeriodsForTenant(tenant) {
       periods.push({ year: yy, month: mm, half: null, key: periodKeyFor(tenant, yy, mm, null) });
     }
   };
-  if (y > nowY || (y === nowY && m > nowM)) { pushMonth(y, m); return periods; }
-  while ((y < nowY || (y === nowY && m <= nowM)) && guard < 600) {
+  if (y > endY || (y === endY && m > endM)) { pushMonth(y, m); return periods; }
+  while ((y < endY || (y === endY && m <= endM)) && guard < 600) {
     pushMonth(y, m); m++; if (m > 12) { m = 1; y++; } guard++;
   }
   return periods.reverse();
@@ -327,8 +344,9 @@ export default function RenterDashboard({ tenant, payments = [], settings = {}, 
   };
 
   const getPaymentMethodIcon = (method) => {
-    if (method === 'GCASH') return <Smartphone size={16} />;
-    if (method === 'MAYA') return <Banknote size={16} />;
+    const s = String(method || "").toLowerCase();
+    if (s === 'gcash') return <Smartphone size={16} />;
+    if (s === 'maya') return <Banknote size={16} />;
     return <Send size={16} />;
   };
 

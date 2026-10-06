@@ -15,10 +15,27 @@ import { listSignatures, saveSignature, latestSig } from "./signatures.js";
 const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
 const STORAGE_KEY = "rental-data";
 const TAB_KEY = "rlm:last-tab";
-const DEFAULT_SETTINGS = { landlordName: "", landlordAddress: "", landlordContact: "", currency: "₱", gcashNumber: "09123456789", mayaNumber: "09987654321" };
+const DEFAULT_SETTINGS = { landlordName: "", landlordAddress: "", landlordContact: "", currency: "₱", gcashNumber: "09123456789", mayaNumber: "09987654321", tin: "" };
+const PAYMENT_METHODS = ["Cash", "GCash", "Maya", "Bank Transfer", "Check"];
+function normalizeMethod(m) {
+  const s = String(m || "").trim().toLowerCase();
+  if (s === "gcash") return "GCash";
+  if (s === "maya") return "Maya";
+  if (s === "cash") return "Cash";
+  if (s === "bank transfer" || s === "banktransfer" || s === "bank") return "Bank Transfer";
+  if (s === "check" || s === "cheque") return "Check";
+  return m || "Cash";
+}
+// Previous / archived renters: status "moved-out" (kept for income history + reference).
+// Existing records without status are treated as active — nothing is lost on upgrade.
+function isArchivedTenant(t) {
+  if (!t) return false;
+  return t.status === "moved-out" || t.status === "archived" || t.archived === true;
+}
+function activeTenants(list) { return (list || []).filter(t => !isArchivedTenant(t)); }
 const ROOMS = ["Room 1", "Room 2", "Room 3 (with aircon)", "Room 4"];
 const ID_TYPES = ["Driver's License", "Passport", "National ID (PhilSys)", "UMID", "Voter's ID", "SSS ID", "PhilHealth ID", "PRC ID", "Postal ID", "Barangay ID", "Student ID", "Company ID", "Other"];
-const APP_VERSION = "1.1.0-pwa";
+const APP_VERSION = "1.2.0-pwa";
 const INTAKE_KEY = "rlm:renter-intake-template";
 const RENTER_INTAKE_TEMPLATE = `Hello! Welcome to BeDa Rooms. Please reply with your information:
 
@@ -157,10 +174,34 @@ function periodKeyFor(tenant, year, month, half = null) {
 }
 function getPeriodsForTenant(tenant) {
   if (!tenant.moveInDate) return [];
+  const semi = isSemiMonthly(tenant);
   const start = new Date(tenant.moveInDate + "T00:00:00");
   let y = start.getFullYear(), m = start.getMonth() + 1;
+  // Twice-a-month rule: billing starts on the FIRST FULL month after move-in.
+  // e.g. moved in Dec 8, 2025 → first dues are Jan 15 & Jan 30 (no Dec 15 due,
+  // tenant has not completed a month of stay). Same-month move-outs still
+  // generate the move-in month so a short stay can be recorded.
+  if (semi) {
+    const mo = tenant.moveOutDate ? new Date(tenant.moveOutDate + "T00:00:00") : null;
+    const sameMonthMoveOut = mo && mo.getFullYear() === y && (mo.getMonth() + 1) === m;
+    if (!sameMonthMoveOut) {
+      m++;
+      if (m > 12) { m = 1; y++; }
+    }
+  }
+  // End at move-out month (previous renters) so history stops, else current month.
+  let endY, endM;
+  if (tenant.moveOutDate) {
+    const mo = new Date(tenant.moveOutDate + "T00:00:00");
+    endY = mo.getFullYear(); endM = mo.getMonth() + 1;
+  } else {
+    const now = new Date();
+    endY = now.getFullYear(); endM = now.getMonth() + 1;
+  }
   const now = new Date();
   const nowY = now.getFullYear(), nowM = now.getMonth() + 1;
+  // Never generate future periods beyond today (except a future move-in's first month).
+  if (endY > nowY || (endY === nowY && endM > nowM)) { endY = nowY; endM = nowM; }
   const periods = [];
   let guard = 0;
   const pushMonth = (yy, mm) => {
@@ -171,11 +212,11 @@ function getPeriodsForTenant(tenant) {
       periods.push({ year: yy, month: mm, half: null, key: periodKeyFor(tenant, yy, mm, null) });
     }
   };
-  if (y > nowY || (y === nowY && m > nowM)) {
+  if (y > endY || (y === endY && m > endM)) {
     pushMonth(y, m);
     return periods;
   }
-  while ((y < nowY || (y === nowY && m <= nowM)) && guard < 600) {
+  while ((y < endY || (y === endY && m <= endM)) && guard < 600) {
     pushMonth(y, m);
     m++;
     if (m > 12) { m = 1; y++; }
@@ -1261,7 +1302,7 @@ export default function RoomRentalManager() {
   const [invoicePeriodKey, setInvoicePeriodKey] = useState(null);
   const [receiptPeriodKey, setReceiptPeriodKey] = useState(null);
   const [payingKey, setPayingKey] = useState(null);
-  const [paymentForm, setPaymentForm] = useState({ amount: "", date: todayISO() });
+  const [paymentForm, setPaymentForm] = useState({ amount: "", date: todayISO(), method: "Cash" });
   const [chargesOpenKey, setChargesOpenKey] = useState(null);
   const [chargeInput, setChargeInput] = useState({ label: "", amount: "" });
   const [notesOpenKey, setNotesOpenKey] = useState(null);
@@ -1402,16 +1443,20 @@ export default function RoomRentalManager() {
 
    async function saveTenant(t, opts = {}) {
     const currentTenants = (data?.tenants || []);
-    const exists = currentTenants.some(x => x.id === t.id);
+    const clean = { ...t };
+    delete clean.__previous;
+    if (!clean.status) clean.status = "active";
+    if (clean.status !== "moved-out") delete clean.moveOutDate;
+    const exists = currentTenants.some(x => x.id === clean.id);
     const next = {
-      tenants: exists ? currentTenants.map(x => x.id === t.id ? t : x) : [...currentTenants, t],
+      tenants: exists ? currentTenants.map(x => x.id === clean.id ? clean : x) : [...currentTenants, clean],
       payments: data?.payments || {},
       settings: data?.settings || DEFAULT_SETTINGS,
     };
     await persist(next);
     setTenantForm(null);
-    if (!exists) setSelectedTenantId(t.id);
-    if (!opts.silent) showToast(exists ? "Tenant updated" : "Tenant added");
+    if (!exists) setSelectedTenantId(clean.id);
+    if (!opts.silent) showToast(exists ? "Tenant updated" : clean.status === "moved-out" ? "Previous renter added to history" : "Tenant added");
   }
 
   function deleteTenant(id) {
@@ -1434,16 +1479,16 @@ export default function RoomRentalManager() {
     const recFull = recurringTotal(tenant);
     const subtotal = (semi ? baseFull / 2 : baseFull) + (semi ? recFull / 2 : recFull) + (existing.charges || []).reduce((s, c) => s + (Number(c.amount) || 0), 0);
     const { daysLate, interest: interestApplied } = lateInterestFor(subtotal, dueDate, paidDateObj, semi);
-    const rec = { ...existing, amountPaid: Number(paymentForm.amount) || 0, paidDate: paymentForm.date, interestApplied, daysLate, status: "paid" };
+    const rec = { ...existing, amountPaid: Number(paymentForm.amount) || 0, paidDate: paymentForm.date, interestApplied, daysLate, status: "paid", paymentMethod: normalizeMethod(paymentForm.method || existing.paymentMethod || "Cash") };
     persist({ ...data, payments: { ...payments, [tenant.id]: { ...tenantPayments, [period.key]: rec } } });
     setPayingKey(null);
-    showToast("Payment saved ✓");
+    showToast(`Payment saved ✓ via ${rec.paymentMethod}`);
   }
 
   function undoPaid(tenant, key) {
     const tenantPayments = { ...(payments[tenant.id] || {}) };
     const existing = tenantPayments[key] || {};
-    const { amountPaid, paidDate, interestApplied, daysLate, status, ...rest } = existing;
+    const { amountPaid, paidDate, interestApplied, daysLate, status, paymentMethod, ...rest } = existing;
     const hasData = (rest.charges && rest.charges.length > 0) || (rest.notes && String(rest.notes).trim() !== "") || (rest.meterReadings && Object.keys(rest.meterReadings).length > 0);
     if (hasData) tenantPayments[key] = rest; else delete tenantPayments[key];
     persist({ ...data, payments: { ...payments, [tenant.id]: tenantPayments } });
@@ -1630,7 +1675,7 @@ export default function RoomRentalManager() {
         interestApplied,
         daysLate,
         status: "paid",
-        paymentMethod: method
+        paymentMethod: normalizeMethod(method)
       };
       const nextData = { ...data, payments: { ...data.payments, [tenant.id]: tenantPayments } };
       persist(nextData);
@@ -1693,9 +1738,9 @@ export default function RoomRentalManager() {
           </button>
         )}
         <div style={{ marginTop:"auto", padding:"14px 20px", borderTop:"1px solid rgba(255,255,255,0.12)", fontSize:11, color:"rgba(248,246,239,0.6)", fontFamily:"var(--font-mono)" }}>
-           <div style={{ display:"flex", alignItems:"center", gap:6, marginBottom:6 }}>
-             <Home size={12}/> {tenants.length} tenant{tenants.length===1?"":"s"} • {online ? "Online" : "Offline"}
-           </div>
+            <div style={{ display:"flex", alignItems:"center", gap:6, marginBottom:6 }}>
+              <Home size={12}/> {activeTenants(tenants).length} tenant{activeTenants(tenants).length===1?"":"s"} • {online ? "Online" : "Offline"}
+            </div>
             <div style={{ opacity:0.7 }}>{pwa.isStandalone ? "Installed ✓" : "Add to Home Screen for offline use"}</div>
          </div>
       </nav>
@@ -1825,8 +1870,8 @@ export default function RoomRentalManager() {
         )}
 
         <footer className="no-print" style={{ marginTop:32, paddingTop:16, borderTop:"1px solid var(--line)", fontSize:11, color:"#5b6663", fontFamily:"var(--font-mono)", display:"flex", justifyContent:"space-between", flexWrap:"wrap", gap:8 }}>
-           <span>BeDa Rooms</span>
-            <span>{tenants.length} tenant{tenants.length === 1 ? "" : "s"}</span>
+           <span>BeDa Rooms{settings.tin ? ` • TIN ${settings.tin}` : ""}</span>
+            <span>{activeTenants(tenants).length} active • {tenants.length} total on file</span>
          </footer>
       </div>
 
@@ -1949,7 +1994,8 @@ function Dashboard({ tenants, payments, settings, onGoTenants, showToast }) {
   const now = new Date();
   const y = now.getFullYear(), m = now.getMonth() + 1;
   const [query, setQuery] = useState("");
-  const rows = tenants.flatMap(t => {
+  const actives = useMemo(() => activeTenants(tenants), [tenants]);
+  const rows = actives.flatMap(t => {
     const halves = isSemiMonthly(t) ? ["a", "b"] : [null];
     return halves.map(half => ({ tenant: t, half, info: getPeriodInfo(t, payments, y, m, half) }));
   });
@@ -1970,12 +2016,12 @@ function Dashboard({ tenants, payments, settings, onGoTenants, showToast }) {
   }, [history, query]);
 
   function downloadHistoryCSV() {
-    const csvRows = [["Date paid", "Tenant", "Room", "Period", "Amount paid", "Notes"]];
-    filteredHistory.forEach(h => csvRows.push([h.paidDate, h.tenantName, h.room, h.periodLabel, h.amountPaid.toFixed(2), h.notes]));
+    const csvRows = [["Date paid", "Tenant", "Room", "Period", "Amount paid", "Method", "Notes"]];
+    filteredHistory.forEach(h => csvRows.push([h.paidDate, h.tenantName, h.room, h.periodLabel, h.amountPaid.toFixed(2), h.paymentMethod || "", h.notes || ""]));
     downloadFile(`payment-history-${todayISO()}.csv`, toCSV(csvRows), "text/csv;charset=utf-8;");
   }
 
-  // Yearly income — owner summary
+  // Yearly income — owner summary (includes previous renters: real income reference)
   const yearly = useMemo(()=>{
     const map = {};
     history.forEach(h=>{
@@ -2003,7 +2049,7 @@ function Dashboard({ tenants, payments, settings, onGoTenants, showToast }) {
   }
 
   // Business start — first year the business accepted rentals
-  // = earliest of (first paid rent date, earliest tenant move-in). Report runs Jan of that year → today.
+  // = earliest of (first paid rent date, earliest tenant move-in, incl. previous renters). Report runs Jan of that year → today.
   const businessStart = useMemo(() => {
     let firstPaid = null;
     history.forEach(h => { if (h.paidDate && (!firstPaid || h.paidDate < firstPaid)) firstPaid = h.paidDate; });
@@ -2056,7 +2102,7 @@ function Dashboard({ tenants, payments, settings, onGoTenants, showToast }) {
       </div>
 
       <div className="rlm-grid-stats">
-        <div className="rlm-card"><div className="rlm-stat-label">Tenants</div><div className="rlm-stat-value">{tenants.length}</div></div>
+        <div className="rlm-card"><div className="rlm-stat-label">Active tenants</div><div className="rlm-stat-value">{actives.length}</div>{tenants.length !== actives.length && <div style={{ fontSize: 11, color: "#5b6663" }}>+ {tenants.length - actives.length} previous (history)</div>}</div>
         <div className="rlm-card"><div className="rlm-stat-label">Collected this month</div><div className="rlm-stat-value" style={{ color: "var(--green)" }}>{formatMoney(collected, settings.currency)}</div></div>
         <div className="rlm-card"><div className="rlm-stat-label">Overdue</div><div className="rlm-stat-value" style={{ color: overdueCount ? "var(--rust)" : "inherit" }}>{overdueCount} bill{overdueCount === 1 ? "" : "s"}</div></div>
         <div className="rlm-card"><div className="rlm-stat-label">Overdue amount</div><div className="rlm-stat-value" style={{ color: overdueTotal ? "var(--rust)" : "inherit" }}>{formatMoney(overdueTotal, settings.currency)}</div></div>
@@ -2129,6 +2175,9 @@ function Dashboard({ tenants, payments, settings, onGoTenants, showToast }) {
           )}
         </div>
       )}
+
+      {/* Monthly Income Summary — all renters on BeDa rooms (formal proof of income) */}
+      <MonthlyIncomeSummary history={history} tenants={tenants} settings={settings} defaultYear={y} defaultMonth={m} />
 
       {/* Yearly Income — owner summary */}
       <div className="rlm-card" style={{ marginTop: 16, borderColor: yearly.length ? "var(--ink)" : undefined }}>
@@ -2248,7 +2297,7 @@ function Dashboard({ tenants, payments, settings, onGoTenants, showToast }) {
               {businessStart.firstPaid ? ` • First rent accepted ${formatDate(businessStart.firstPaid)}` : ""}
               {" • "}Generated {formatDate(todayISO())}
             </div>
-            {settings.landlordName && <div style={{ fontSize: 12 }}>Landlord: {settings.landlordName}{settings.landlordContact ? ` • ${settings.landlordContact}` : ""}</div>}
+            {settings.landlordName && <div style={{ fontSize: 12 }}>Landlord: {settings.landlordName}{settings.landlordContact ? ` • ${settings.landlordContact}` : ""}{settings.tin ? ` • TIN: ${settings.tin}` : ""}</div>}
           </div>
           <div style={{ display: "flex", gap: 16, flexWrap: "wrap", marginBottom: 12, fontSize: 13 }}>
             <div><span className="rlm-label">Total collected</span><br /><strong className="rlm-mono" style={{ fontSize: 16 }}>{formatMoney(reportTotal, settings.currency)}</strong></div>
@@ -2317,6 +2366,131 @@ function Dashboard({ tenants, payments, settings, onGoTenants, showToast }) {
 }
 function pwaHint(){ return "Offline-ready PWA"; }
 
+// Monthly income summary across ALL renters on file (active + previous) —
+// cash-basis by paid date. Printable as formal proof of rental income.
+function MonthlyIncomeSummary({ history, tenants, settings, defaultYear, defaultMonth }) {
+  const [incYear, setIncYear] = useState(defaultYear);
+  const [incMonth, setIncMonth] = useState(defaultMonth);
+  const [showPrint, setShowPrint] = useState(false);
+  const prefix = `${incYear}-${pad2(incMonth)}`;
+  const monthRows = useMemo(() => (history || []).filter(h => String(h.paidDate || "").slice(0, 7) === prefix).slice().sort((a, b) => (a.paidDate || "").localeCompare(b.paidDate || "")), [history, prefix]);
+  const monthTotal = monthRows.reduce((s, h) => s + (Number(h.amountPaid) || 0), 0);
+  const byTenant = useMemo(() => {
+    const map = {};
+    monthRows.forEach(h => {
+      const k = h.tenantName || "—";
+      if (!map[k]) map[k] = { name: k, room: h.room || "", total: 0, count: 0, methods: {} };
+      map[k].total += Number(h.amountPaid) || 0;
+      map[k].count += 1;
+      const mt = normalizeMethod(h.paymentMethod || "Cash");
+      map[k].methods[mt] = (map[k].methods[mt] || 0) + (Number(h.amountPaid) || 0);
+    });
+    return Object.values(map).sort((a, b) => b.total - a.total);
+  }, [monthRows]);
+  const byMethod = useMemo(() => {
+    const map = {};
+    monthRows.forEach(h => {
+      const mt = normalizeMethod(h.paymentMethod || "Cash");
+      map[mt] = (map[mt] || 0) + (Number(h.amountPaid) || 0);
+    });
+    return Object.entries(map).sort((a, b) => b[1] - a[1]);
+  }, [monthRows]);
+  const yearOpts = useMemo(() => {
+    const yrs = new Set((history || []).map(h => Number(String(h.paidDate || "").slice(0, 4))).filter(Boolean));
+    yrs.add(new Date().getFullYear());
+    tenants.forEach(t => {
+      if (t.moveInDate) yrs.add(Number(String(t.moveInDate).slice(0, 4)));
+      if (t.moveOutDate) yrs.add(Number(String(t.moveOutDate).slice(0, 4)));
+    });
+    return [...yrs].sort((a, b) => b - a);
+  }, [history, tenants]);
+  function downloadMonthCSV() {
+    const rows = [["Date paid", "Tenant", "Room", "Period", "Amount paid", "Method", "Notes"]];
+    monthRows.forEach(h => rows.push([h.paidDate, h.tenantName, h.room, h.periodLabel, Number(h.amountPaid).toFixed(2), normalizeMethod(h.paymentMethod || ""), h.notes || ""]));
+    rows.push(["", "", "", "TOTAL", monthTotal.toFixed(2), "", ""]);
+    downloadFile(`beda-monthly-income-${prefix}.csv`, toCSV(rows), "text/csv;charset=utf-8;");
+  }
+  return (
+    <div className="rlm-card" style={{ marginTop: 16, borderColor: "var(--ink)" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 4 }}>
+        <h2 style={{ margin: 0, fontSize: 16 }}>Monthly Income Summary — All Renters</h2>
+        <div className="no-print" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <select className="rlm-select" style={{ minWidth: 120 }} value={incMonth} onChange={e => setIncMonth(Number(e.target.value))} aria-label="Month">
+            {MONTHS.map((mm, i) => <option key={mm} value={i + 1}>{mm}</option>)}
+          </select>
+          <select className="rlm-select" style={{ minWidth: 100 }} value={incYear} onChange={e => setIncYear(Number(e.target.value))} aria-label="Year">
+            {yearOpts.map(yr => <option key={yr} value={yr}>{yr}</option>)}
+          </select>
+          {monthRows.length > 0 && <button className="rlm-btn rlm-btn-ghost" style={{ padding: "6px 10px" }} onClick={downloadMonthCSV}><Download size={14} /> Month CSV</button>}
+          <button className="rlm-btn rlm-btn-ghost" style={{ padding: "6px 10px" }} onClick={() => setShowPrint(s => !s)}>{showPrint ? "Hide proof" : "Preview proof"}</button>
+          <button className="rlm-btn rlm-btn-primary" style={{ padding: "6px 12px" }} disabled={monthRows.length === 0} onClick={() => { setShowPrint(true); setTimeout(() => window.print(), 150); }}><Printer size={14} /> Print proof</button>
+        </div>
+      </div>
+      <p style={{ fontSize: 12, color: "#5b6663", margin: "0 0 12px" }}>
+        {MONTHS[incMonth - 1]} {incYear} • cash-basis by <strong>date paid</strong> • includes active + previous renters • {monthRows.length} payment(s) • formal income reference for BeDa Rooms{settings.tin ? ` • TIN ${settings.tin}` : ""}.
+      </p>
+      {monthRows.length === 0 ? (
+        <p style={{ fontSize: 13, color: "#5b6663" }}>No paid rent recorded for {MONTHS[incMonth - 1]} {incYear} yet. Mark periods as Paid (choose Cash/GCash…) and they appear here.</p>
+      ) : (
+        <>
+          <div className="rlm-grid-stats" style={{ marginBottom: 12 }}>
+            <div className="rlm-card" style={{ background: "#F4F1E7" }}><div className="rlm-stat-label">{MONTHS[incMonth - 1].slice(0, 3)} {incYear} collected</div><div className="rlm-stat-value" style={{ color: "var(--green)" }}>{formatMoney(monthTotal, settings.currency)}</div><div style={{ fontSize: 11, color: "#5b6663" }}>{monthRows.length} payment(s) from {byTenant.length} renter(s)</div></div>
+            <div className="rlm-card"><div className="rlm-stat-label">GCash in</div><div className="rlm-stat-value">{formatMoney(byMethod.find(([k]) => k === "GCash")?.[1] || 0, settings.currency)}</div><div style={{ fontSize: 11, color: "#5b6663" }}>paid through GCash</div></div>
+            <div className="rlm-card"><div className="rlm-stat-label">Cash & others</div><div className="rlm-stat-value">{formatMoney(byMethod.filter(([k]) => k !== "GCash").reduce((s, [, v]) => s + v, 0), settings.currency)}</div><div style={{ fontSize: 11, color: "#5b6663" }}>{byMethod.filter(([k]) => k !== "GCash").map(([k]) => k).join(", ") || "—"}</div></div>
+          </div>
+          <table className="rlm-table" style={{ marginBottom: 10 }}>
+            <thead><tr><th>Renter (all rooms)</th><th>Period(s)</th><th style={{ textAlign: "right" }}>Payments</th><th style={{ textAlign: "right" }}>Total</th><th>Method(s)</th></tr></thead>
+            <tbody>
+              {byTenant.map(t => (
+                <tr key={t.name}><td>{t.name}{t.room && <span style={{ fontSize: 12, color: "#5b6663" }}> — {t.room}</span>}</td><td style={{ fontSize: 12 }}>{monthRows.filter(r => r.tenantName === t.name).map(r => r.periodLabel).join("; ")}</td><td className="rlm-mono" style={{ textAlign: "right" }}>{t.count}</td><td className="rlm-mono" style={{ textAlign: "right", fontWeight: 600 }}>{formatMoney(t.total, settings.currency)}</td><td style={{ fontSize: 12 }}>{Object.entries(t.methods).map(([k, v]) => `${k} ${formatMoney(v, settings.currency)}`).join(" · ")}</td></tr>
+              ))}
+              <tr style={{ fontWeight: 700, background: "#F4F1E7" }}><td>Total {MONTHS[incMonth - 1]} {incYear}</td><td></td><td className="rlm-mono" style={{ textAlign: "right" }}>{monthRows.length}</td><td className="rlm-mono" style={{ textAlign: "right" }}>{formatMoney(monthTotal, settings.currency)}</td><td></td></tr>
+            </tbody>
+          </table>
+          <div style={{ fontSize: 12, color: "#5b6663", marginBottom: 4 }}>By payment method:</div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
+            {byMethod.map(([k, v]) => <span key={k} style={{ background: "white", border: "1px solid var(--line)", borderRadius: 20, padding: "4px 10px", fontSize: 12 }}>{k} — <span className="rlm-mono" style={{ fontWeight: 600 }}>{formatMoney(v, settings.currency)}</span></span>)}
+          </div>
+        </>
+      )}
+      {showPrint && monthRows.length > 0 && (
+        <div className="rlm-printable rlm-card" style={{ marginTop: 12, maxWidth: 800, border: "2px solid var(--ink)" }}>
+          <div style={{ textAlign: "center", marginBottom: 12 }}>
+            <div style={{ fontSize: 11, letterSpacing: "0.12em", textTransform: "uppercase", color: "#5b6663" }}>BeDa Rooms</div>
+            <div style={{ fontFamily: "var(--font-display)", fontSize: 20, fontWeight: 800 }}>Monthly Income Summary</div>
+            <div style={{ fontSize: 12, color: "#5b6663" }}>{MONTHS[incMonth - 1]} {incYear} • Generated {formatDate(todayISO())}</div>
+            {(settings.landlordName || settings.landlordAddress || settings.tin) && <div style={{ fontSize: 12 }}>{settings.landlordName || ""}{settings.landlordAddress ? ` • ${settings.landlordAddress}` : ""}{settings.landlordContact ? ` • ${settings.landlordContact}` : ""}{settings.tin ? ` • TIN: ${settings.tin}` : ""}</div>}
+          </div>
+          <div style={{ display: "flex", gap: 16, flexWrap: "wrap", marginBottom: 12, fontSize: 13 }}>
+            <div><span className="rlm-label">Total collected</span><br /><strong className="rlm-mono" style={{ fontSize: 16 }}>{formatMoney(monthTotal, settings.currency)}</strong></div>
+            <div><span className="rlm-label">Payments</span><br /><strong>{monthRows.length}</strong></div>
+            <div><span className="rlm-label">Renters</span><br /><strong>{byTenant.length}</strong></div>
+            <div><span className="rlm-label">In words</span><br /><span style={{ fontStyle: "italic" }}>{pesoWords(monthTotal, settings.currency)}.</span></div>
+          </div>
+          <table className="rlm-table" style={{ fontSize: 12 }}>
+            <thead><tr><th>Date paid</th><th>Renter</th><th>Period</th><th style={{ textAlign: "right" }}>Amount</th><th>Method</th></tr></thead>
+            <tbody>
+              {monthRows.map((h, i) => (
+                <tr key={h.tenantId + h.periodLabel + i}><td className="rlm-mono">{formatDate(h.paidDate)}</td><td>{h.tenantName}{h.room ? ` — ${h.room}` : ""}</td><td>{h.periodLabel}</td><td className="rlm-mono" style={{ textAlign: "right" }}>{formatMoney(h.amountPaid, settings.currency)}</td><td>{normalizeMethod(h.paymentMethod || "—")}</td></tr>
+              ))}
+              <tr style={{ fontWeight: 700, background: "#F4F1E7" }}><td colSpan={3}>Total</td><td className="rlm-mono" style={{ textAlign: "right" }}>{formatMoney(monthTotal, settings.currency)}</td><td /></tr>
+            </tbody>
+          </table>
+          <p style={{ fontSize: 11, color: "#5b6663", marginTop: 10 }}>This summary is a system-generated record of rent actually received (by date paid) across all BeDa rooms for {MONTHS[incMonth - 1]} {incYear}, including previous renters. Cash-basis. Keep with Official Receipts as proof of income.</p>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 40, marginTop: 36, fontSize: 12 }}>
+            <div style={{ borderTop: "1px solid var(--ink)", paddingTop: 6, textAlign: "center" }}>{settings.landlordName || "Landlord"}<div style={{ fontSize: 10, color: "#5b6663" }}>Prepared / Certified by (Landlord)</div></div>
+            <div style={{ borderTop: "1px solid var(--ink)", paddingTop: 6, textAlign: "center" }}><div style={{ fontSize: 10, color: "#5b6663" }}>Date / Signature</div></div>
+          </div>
+          <div className="no-print" style={{ display: "flex", gap: 8, marginTop: 16, flexWrap: "wrap" }}>
+            <button className="rlm-btn rlm-btn-primary" onClick={() => window.print()}><Printer size={14} /> Print / Save as PDF</button>
+            <button className="rlm-btn rlm-btn-ghost" onClick={() => setShowPrint(false)}>Close preview</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function IdThumb({ path }) {
   const url = useIdImageUrl(path || "");
   if (!path) return <span style={{ color: "#999" }}>—</span>;
@@ -2368,19 +2542,68 @@ function PrintIdBlock({ tenant, compact = false }) {
 
 function TenantsTab({ tenants, tenantForm, setTenantForm, saveTenant, settings, confirmDeleteId, setConfirmDeleteId, deleteTenant }) {
   const [query, setQuery] = useState("");
-  const filtered = tenants.filter(t=>{
+  const matches = (t)=>{
     if(!query.trim()) return true;
     const q=query.toLowerCase();
     return t.name.toLowerCase().includes(q) || (t.room||"").toLowerCase().includes(q) || (t.idNumber||"").toLowerCase().includes(q) || (t.address||"").toLowerCase().includes(q) || (t.email||"").toLowerCase().includes(q);
-  });
+  };
+  const actives = tenants.filter(t => !isArchivedTenant(t) && matches(t));
+  const previous = tenants.filter(t => isArchivedTenant(t) && matches(t));
+  const markMovedOut = (t) => {
+    const mo = t.moveOutDate && t.moveOutDate >= (t.moveInDate || "") ? t.moveOutDate : todayISO();
+    saveTenant({ ...t, status: "moved-out", moveOutDate: mo }, { silent: false });
+  };
+  const restoreActive = (t) => {
+    const updated = { ...t, status: "active" };
+    delete updated.moveOutDate;
+    saveTenant(updated, { silent: false });
+  };
+  const row = (t) => (
+    <tr key={t.id}>
+      <td style={{ fontWeight: 600 }}>{t.room || "—"}</td>
+      <td>{t.name}<div style={{ fontSize: 11, color: "#5b6663" }}>In: {formatDate(t.moveInDate)}{t.moveOutDate ? ` → Out: ${formatDate(t.moveOutDate)}` : ""}</div></td>
+      <td style={{ fontSize: 12 }}>{t.email || "—"}</td>
+      <td className="rlm-mono" style={{ fontSize: 12 }}>{t.idType ? `${t.idType}: ` : ""}{t.idNumber || "—"}</td>
+      <td><IdThumb path={t.idImagePath} /></td>
+      <td>{t.address || "—"}</td>
+      <td className="rlm-mono">{formatMoney(t.monthlyRent, settings.currency)}</td>
+      <td style={{ fontSize: 12 }}>
+        {(t.additionalFees || []).length === 0 ? "—" : t.additionalFees.map(f => `${f.label} ${formatMoney(f.amount, settings.currency)}`).join(", ")}
+      </td>
+      <td style={{ fontSize: 12 }}>{depositSummary(t, settings.currency)}
+        {moveinKindsFor(t).map(k => {
+          const r = moveinReceipt(t, k);
+          return r
+            ? <div key={k} style={{ color: "var(--green)", fontWeight: 600 }}>✓ {MOVEIN_KINDS[k].short} {formatDate(r.date)}</div>
+            : <div key={k} style={{ color: "#5b6663" }}>○ {MOVEIN_KINDS[k].short} pending</div>;
+        })}
+      </td>
+      <td style={{ fontSize: 12 }}>{isSemiMonthly(t) ? "15th & 30th" : `Due ${ordinal(t.dueDay)}`}</td>
+      <td style={{ whiteSpace: "nowrap" }}>
+        <button className="rlm-btn rlm-btn-ghost" style={{ padding: 6, marginRight: 6 }} onClick={() => setTenantForm(t)} aria-label={`Edit ${t.name}`}><Pencil size={14} /></button>
+        {isArchivedTenant(t)
+          ? <button className="rlm-btn rlm-btn-ghost" style={{ padding: "6px 10px", marginRight: 6 }} title="Restore to active" onClick={() => restoreActive(t)}><Undo2 size={14} /></button>
+          : <button className="rlm-btn rlm-btn-ghost" style={{ padding: "6px 10px", marginRight: 6 }} title="Mark as moved out (keeps history)" onClick={() => markMovedOut(t)}><Home size={14} /></button>}
+        {confirmDeleteId === t.id ? (
+          <>
+            <button className="rlm-btn rlm-btn-danger" style={{ padding: "6px 10px" }} onClick={() => deleteTenant(t.id)}>Confirm</button>
+            <button className="rlm-btn rlm-btn-ghost" style={{ padding: "6px 10px", marginLeft: 6 }} onClick={() => setConfirmDeleteId(null)}>Cancel</button>
+          </>
+        ) : (
+          <button className="rlm-btn rlm-btn-ghost" style={{ padding: 6 }} onClick={() => setConfirmDeleteId(t.id)} aria-label={`Delete ${t.name}`}><Trash2 size={14} /></button>
+        )}
+      </td>
+    </tr>
+  );
+  const head = (<thead><tr><th>Room</th><th>Name</th><th>Login email</th><th>ID</th><th>ID photo</th><th>Address</th><th>Rent</th><th>Recurring</th><th>Advance / deposit</th><th>Schedule</th><th></th></tr></thead>);
   return (
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 16, gap:12, flexWrap:"wrap" }}>
         <div>
           <h1 className="rlm-h1">Tenants</h1>
-          <p className="rlm-sub" style={{ marginBottom: 0 }}>Room assignments, IDs, addresses, rent, and recurring charges.</p>
+          <p className="rlm-sub" style={{ marginBottom: 0 }}>Room assignments, IDs, addresses, rent, and recurring charges. Previous renters stay below for income reference.</p>
         </div>
-        {!tenantForm && <button className="rlm-btn rlm-btn-primary" onClick={() => setTenantForm("new")}><Plus size={15} /> Add tenant</button>}
+        {!tenantForm && <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}><button className="rlm-btn rlm-btn-primary" onClick={() => setTenantForm("new")}><Plus size={15} /> Add tenant</button><button className="rlm-btn rlm-btn-ghost" title="Add someone who already moved out, for past-income records" onClick={() => setTenantForm({ __previous: true })}><Home size={15} /> Add previous renter</button></div>}
       </div>
 
       {!tenantForm && (
@@ -2391,55 +2614,40 @@ function TenantsTab({ tenants, tenantForm, setTenantForm, saveTenant, settings, 
       )}
 
       {tenantForm && (
-        <TenantForm initial={tenantForm === "new" ? null : tenantForm} tenants={tenants} onSave={saveTenant} onCancel={() => setTenantForm(null)} />
+        <TenantForm initial={tenantForm === "new" ? null : (tenantForm.__previous ? "__previous" : tenantForm)} tenants={tenants} onSave={saveTenant} onCancel={() => setTenantForm(null)} />
       )}
 
       {!tenantForm && (
+        <>
         <div className="rlm-card">
-          {filtered.length === 0 ? (
-            <p style={{ textAlign: "center", padding: "20px 0", color: "#5b6663" }}>{tenants.length===0 ? "No tenants added yet." : `No tenants match "${query}"`}</p>
+          <h3 style={{ margin: "0 0 4px", fontFamily: "var(--font-display)", fontSize: 15 }}>Active renters ({actives.length})</h3>
+          <p style={{ fontSize: 12, color: "#5b6663", margin: "0 0 10px" }}>Currently renting. Hover a row action: <Home size={11} style={{ verticalAlign: "-1px" }} /> marks moved-out (keeps history), pencil edits.</p>
+          {actives.length === 0 ? (
+            <p style={{ textAlign: "center", padding: "16px 0", color: "#5b6663" }}>{tenants.length===0 ? "No tenants added yet." : `No active renters match "${query}"`}</p>
           ) : (
             <table className="rlm-table">
-              <thead><tr><th>Room</th><th>Name</th><th>Login email</th><th>ID</th><th>ID photo</th><th>Address</th><th>Rent</th><th>Recurring</th><th>Advance / deposit</th><th>Schedule</th><th></th></tr></thead>
+              {head}
               <tbody>
-                {filtered.map(t => (
-                  <tr key={t.id}>
-                    <td style={{ fontWeight: 600 }}>{t.room || "—"}</td>
-                    <td>{t.name}</td>
-                    <td style={{ fontSize: 12 }}>{t.email || "—"}</td>
-                    <td className="rlm-mono" style={{ fontSize: 12 }}>{t.idType ? `${t.idType}: ` : ""}{t.idNumber || "—"}</td>
-                    <td><IdThumb path={t.idImagePath} /></td>
-                    <td>{t.address || "—"}</td>
-                    <td className="rlm-mono">{formatMoney(t.monthlyRent, settings.currency)}</td>
-                    <td style={{ fontSize: 12 }}>
-                      {(t.additionalFees || []).length === 0 ? "—" : t.additionalFees.map(f => `${f.label} ${formatMoney(f.amount, settings.currency)}`).join(", ")}
-                    </td>
-                    <td style={{ fontSize: 12 }}>{depositSummary(t, settings.currency)}
-                      {moveinKindsFor(t).map(k => {
-                        const r = moveinReceipt(t, k);
-                        return r
-                          ? <div key={k} style={{ color: "var(--green)", fontWeight: 600 }}>✓ {MOVEIN_KINDS[k].short} {formatDate(r.date)}</div>
-                          : <div key={k} style={{ color: "#5b6663" }}>○ {MOVEIN_KINDS[k].short} pending</div>;
-                      })}
-                    </td>
-                    <td style={{ fontSize: 12 }}>{isSemiMonthly(t) ? "15th & 30th" : `Due ${ordinal(t.dueDay)}`}</td>
-                    <td style={{ whiteSpace: "nowrap" }}>
-                      <button className="rlm-btn rlm-btn-ghost" style={{ padding: 6, marginRight: 6 }} onClick={() => setTenantForm(t)} aria-label={`Edit ${t.name}`}><Pencil size={14} /></button>
-                      {confirmDeleteId === t.id ? (
-                        <>
-                          <button className="rlm-btn rlm-btn-danger" style={{ padding: "6px 10px" }} onClick={() => deleteTenant(t.id)}>Confirm</button>
-                          <button className="rlm-btn rlm-btn-ghost" style={{ padding: "6px 10px", marginLeft: 6 }} onClick={() => setConfirmDeleteId(null)}>Cancel</button>
-                        </>
-                      ) : (
-                        <button className="rlm-btn rlm-btn-ghost" style={{ padding: 6 }} onClick={() => setConfirmDeleteId(t.id)} aria-label={`Delete ${t.name}`}><Trash2 size={14} /></button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                {actives.map(t => row(t))}
               </tbody>
             </table>
           )}
         </div>
+        <div className="rlm-card" style={{ marginTop: 16, borderColor: "var(--brass)" }}>
+          <h3 style={{ margin: "0 0 4px", fontFamily: "var(--font-display)", fontSize: 15 }}>Previous renters — history file ({previous.length})</h3>
+          <p style={{ fontSize: 12, color: "#5b6663", margin: "0 0 10px" }}>Renters who ended their stay. Kept for income reference from past months/years even after new tenants replaced them. Their paid periods stay in all income reports. <Undo2 size={11} style={{ verticalAlign: "-1px" }} /> restores to active.</p>
+          {previous.length === 0 ? (
+            <p style={{ textAlign: "center", padding: "16px 0", color: "#5b6663" }}>No previous renters yet. To add one: <strong>Add tenant</strong> → fill move-in + choose <strong>Moved out</strong> status with move-out date → save → mark past periods Paid in Payments.</p>
+          ) : (
+            <table className="rlm-table">
+              {head}
+              <tbody>
+                {previous.map(t => row(t))}
+              </tbody>
+            </table>
+          )}
+        </div>
+        </>
       )}
     </div>
   );
@@ -2452,14 +2660,15 @@ function dayOfISO(iso) {
 
 function TenantForm({ initial, tenants = [], onSave, onCancel }) {
   const [form, setForm] = useState(() => {
-    if (initial) {
+    if (initial && initial !== "__previous") {
       const d = dayOfISO(initial.moveInDate);
       // legacy records defaulted to dueDay 1 — re-anchor to move-in day unless admin set otherwise
       const due = Number(initial.dueDay) === 1 && d !== 1 ? d : (Number(initial.dueDay) || d);
       return { ...initial, dueDay: due };
     }
     const mi = todayISO();
-    return { name: "", room: "", idType: "", idNumber: "", idImagePath: "", email: "", address: "", contact: "", monthlyRent: "", dueDay: dayOfISO(mi), moveInDate: mi, additionalFees: [], submeters: [], depositType: "none", advanceAmount: "", depositAmount: "", depositNotes: "", paymentFrequency: "monthly" };
+    const preset = initial === "__previous" ? { status: "moved-out", moveOutDate: mi } : {};
+    return { name: "", room: "", idType: "", idNumber: "", idImagePath: "", email: "", address: "", contact: "", monthlyRent: "", dueDay: dayOfISO(mi), moveInDate: mi, moveOutDate: "", status: "active", additionalFees: [], submeters: [], depositType: "none", advanceAmount: "", depositAmount: "", depositNotes: "", paymentFrequency: "monthly", ...preset };
   });
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
   // tracks whether admin manually chose a due day (otherwise it follows the move-in day);
@@ -2532,7 +2741,8 @@ function TenantForm({ initial, tenants = [], onSave, onCancel }) {
 
   return (
     <div className="rlm-card" style={{ marginBottom: 24 }}>
-      <h3 style={{ fontFamily: "var(--font-display)", marginTop: 0 }}>{initial ? "Edit tenant" : "New tenant"}</h3>
+      <h3 style={{ fontFamily: "var(--font-display)", marginTop: 0 }}>{initial && initial !== "__previous" ? "Edit tenant" : initial === "__previous" ? "New previous renter (moved out)" : "New tenant"}</h3>
+      {initial === "__previous" && <p style={{ fontSize: 12, color: "#5b6663", marginTop: -6 }}>For someone who already left BeDa. Fill move-in + move-out dates, then mark their past periods Paid in Payments so they count in income history.</p>}
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
         <div className="rlm-field"><label className="rlm-label">Full name *</label><input className="rlm-input" required value={form.name} onChange={e => set("name", e.target.value)} placeholder="Juan Dela Cruz" aria-required="true" /></div>
         <div className="rlm-field">
@@ -2596,6 +2806,18 @@ function TenantForm({ initial, tenants = [], onSave, onCancel }) {
           {form.monthlyRent !== "" && rentNum <=0 && <span style={{ fontSize:11, color:"var(--rust)" }}>Rent must be greater than 0</span>}
         </div>
         <div className="rlm-field"><label className="rlm-label">Move-in date * (rent starts here)</label><input className="rlm-input" type="date" value={form.moveInDate} onChange={e => { const v = e.target.value; setForm(f => ({ ...f, moveInDate: v, dueDay: dueTouched ? f.dueDay : dayOfISO(v) })); }} required /></div>
+        <div className="rlm-field">
+          <label className="rlm-label">Renter status</label>
+          <select className="rlm-select" value={form.status === "moved-out" || form.status === "archived" ? "moved-out" : "active"} onChange={e => set("status", e.target.value)}>
+            <option value="active">Active (currently renting)</option>
+            <option value="moved-out">Moved out (previous renter — kept for history / income records)</option>
+          </select>
+        </div>
+        {(form.status === "moved-out" || form.status === "archived") && (
+          <div className="rlm-field"><label className="rlm-label">Move-out date * (day they left BeDa)</label><input className="rlm-input" type="date" value={form.moveOutDate || ""} onChange={e => set("moveOutDate", e.target.value)} />
+            <span style={{ fontSize: 11, color: "#5b6663" }}>Billing stops at this month. Past paid periods stay in income reports.</span>
+          </div>
+        )}
         <div className="rlm-field">
           <label className="rlm-label">Payment schedule</label>
           <select className="rlm-select" value={paymentFrequency} onChange={e => set("paymentFrequency", e.target.value)}>
@@ -2676,12 +2898,14 @@ function TenantForm({ initial, tenants = [], onSave, onCancel }) {
       </div>
 
       <div style={{ display: "flex", gap: 10, marginTop: 18 }}>
-        <button className="rlm-btn rlm-btn-primary" disabled={!valid || (!semi && !dueDayValid)} style={{ opacity: valid && (semi || dueDayValid) ? 1 : 0.5 }} onClick={() => { if (valid && (semi || dueDayValid)) onSave({
+        <button className="rlm-btn rlm-btn-primary" disabled={!valid || (!semi && !dueDayValid) || ((form.status === "moved-out" || form.status === "archived") && !(form.moveOutDate && form.moveOutDate >= form.moveInDate))} style={{ opacity: valid && (semi || dueDayValid) ? 1 : 0.5 }} onClick={() => { if (valid && (semi || dueDayValid)) onSave({
           ...form,
           id: form.id || uid(),
           monthlyRent: Number(form.monthlyRent),
           dueDay: semi ? 1 : Number(form.dueDay),
           paymentFrequency,
+          status: form.status === "moved-out" || form.status === "archived" ? "moved-out" : "active",
+          moveOutDate: (form.status === "moved-out" || form.status === "archived") ? (form.moveOutDate || "") : "",
           additionalFees: (form.additionalFees || []).filter(f => f.label.trim() && f.amount !== "").map(f => ({ id: f.id, label: f.label.trim(), amount: Number(f.amount) || 0 })),
           submeters: (form.submeters || []).filter(s => s.label.trim() && s.rate !== "").map(s => ({ id: s.id, label: s.label.trim(), unit: (s.unit || "").trim(), rate: Number(s.rate) || 0 })),
           depositType,
@@ -2692,6 +2916,8 @@ function TenantForm({ initial, tenants = [], onSave, onCancel }) {
         <button className="rlm-btn rlm-btn-ghost" onClick={onCancel}><X size={14} /> Cancel</button>
       </div>
       {!valid && <p style={{ fontSize:12, color:"var(--rust)", marginTop:8 }}>Fill required fields (name, rent &gt;0, move-in date).</p>}
+      {(form.status === "moved-out" || form.status === "archived") && !(form.moveOutDate && form.moveOutDate >= form.moveInDate) && <p style={{ fontSize:12, color:"var(--rust)", marginTop:8 }}>Previous renters need a move-out date on/after the move-in date.</p>}
+      {(form.status === "moved-out" || form.status === "archived") && <p style={{ fontSize:12, color:"#5b6663", marginTop:8 }}>Tip: to record a previous renter's past income, save them as <strong>Moved out</strong> with move-in + move-out dates, then go to <strong>Payments</strong> and mark their past periods as Paid (choose Cash/GCash…). They stay in history even after new tenants replace them.</p>}
     </div>
   );
 }
@@ -2702,7 +2928,7 @@ function TenantPicker({ tenants, selectedTenantId, setSelectedTenantId }) {
       <label className="rlm-label">Tenant</label>
       <select className="rlm-select" value={selectedTenantId || ""} onChange={e => setSelectedTenantId(e.target.value)}>
         <option value="" disabled>Select a tenant</option>
-        {tenants.map(t => <option key={t.id} value={t.id}>{t.name}{t.room ? ` — ${t.room}` : ""}</option>)}
+        {tenants.map(t => <option key={t.id} value={t.id}>{t.name}{t.room ? ` — ${t.room}` : ""}{isArchivedTenant(t) ? " (moved out)" : ""}</option>)}
       </select>
     </div>
   );
@@ -2765,7 +2991,7 @@ function AdvanceDepositPanel({ tenant, settings, onSaveTenant, showToast }) {
                 <div className="rlm-field"><label className="rlm-label">Date received *</label><input className="rlm-input" type="date" value={form.date} onChange={e => setForm(f => ({ ...f, date: e.target.value }))} /></div>
                 <div className="rlm-field"><label className="rlm-label">Method</label>
                   <select className="rlm-select" value={form.method} onChange={e => setForm(f => ({ ...f, method: e.target.value }))}>
-                    <option>Cash</option><option>GCash</option><option>Bank Transfer</option><option>Check</option>
+                    {PAYMENT_METHODS.map(m => <option key={m} value={m}>{m}</option>)}
                   </select>
                 </div>
                 <div className="rlm-field"><label className="rlm-label">OR No. (optional)</label><input className="rlm-input" value={form.orNo} onChange={e => setForm(f => ({ ...f, orNo: e.target.value }))} placeholder="OR-2026-0001" /></div>
@@ -2883,7 +3109,7 @@ function PaymentsTab({ tenants, payments, settings, selectedTenant, selectedTena
                             <td className="rlm-mono" style={{ fontWeight: 600 }}>{formatMoney(info.total, settings.currency)}</td>
                             <td>
                               <span style={{ fontSize: 12, fontWeight: 600, textTransform: "uppercase", color: info.status === "paid" ? "var(--green)" : info.status === "overdue" ? "var(--rust)" : "var(--brass)" }}>{info.status}</span>
-                              {info.status === "paid" && <div style={{ fontSize: 11, color: "#5b6663" }}>on {formatDate(info.paidDate)}</div>}
+                              {info.status === "paid" && <div style={{ fontSize: 11, color: "#5b6663" }}>on {formatDate(info.paidDate)}{info.paymentMethod ? ` • via ${info.paymentMethod}` : ""}</div>}
                             </td>
                             <td style={{ whiteSpace: "nowrap" }}>
                               {info.status === "paid" ? (
@@ -2893,7 +3119,7 @@ function PaymentsTab({ tenants, payments, settings, selectedTenant, selectedTena
                                   <button className="rlm-btn rlm-btn-ghost" style={{ padding: 6 }} title="Undo payment" onClick={() => undoPaid(selectedTenant, period.key)}><Undo2 size={14} /></button>
                                 </div>
                               ) : (
-                                <button className="rlm-btn rlm-btn-brass" onClick={() => { setPayingKey(period.key); setPaymentForm({ amount: String(info.total.toFixed(2)), date: todayISO() }); }}>Mark paid</button>
+                                <button className="rlm-btn rlm-btn-brass" onClick={() => { setPayingKey(period.key); setPaymentForm({ amount: String(info.total.toFixed(2)), date: todayISO(), method: normalizeMethod((payments[selectedTenant.id] || {})[period.key]?.paymentMethod || "Cash") }); }}>Mark paid</button>
                               )}
                             </td>
                           </tr>
@@ -2980,9 +3206,15 @@ function PaymentsTab({ tenants, payments, settings, selectedTenant, selectedTena
                                 <div style={{ display: "flex", gap: 14, alignItems: "flex-end", flexWrap: "wrap" }}>
                                   <div className="rlm-field" style={{ marginBottom: 0, width: 160 }}><label className="rlm-label">Amount paid</label><input className="rlm-input" type="number" min="0" step="0.01" value={paymentForm.amount} onChange={e => setPaymentForm(f => ({ ...f, amount: e.target.value }))} /></div>
                                   <div className="rlm-field" style={{ marginBottom: 0, width: 170 }}><label className="rlm-label">Date paid</label><input className="rlm-input" type="date" value={paymentForm.date} onChange={e => setPaymentForm(f => ({ ...f, date: e.target.value }))} /></div>
+                                  <div className="rlm-field" style={{ marginBottom: 0, width: 170 }}><label className="rlm-label">Paid through</label>
+                                    <select className="rlm-select" value={paymentForm.method || "Cash"} onChange={e => setPaymentForm(f => ({ ...f, method: e.target.value }))}>
+                                      {PAYMENT_METHODS.map(m => <option key={m} value={m}>{m}</option>)}
+                                    </select>
+                                  </div>
                                   <button className="rlm-btn rlm-btn-primary" onClick={() => markPaid(selectedTenant, period)}>Save payment</button>
                                   <button className="rlm-btn rlm-btn-ghost" onClick={() => setPayingKey(null)}>Cancel</button>
                                 </div>
+                                <div style={{ fontSize: 11, color: "#5b6663", marginTop: 6 }}>Choose <strong>GCash</strong> here when the renter paid through GCash — it prints on the Official Receipt and income reports.</div>
                               </td>
                             </tr>
                           )}
@@ -3077,7 +3309,7 @@ function MoveinReceiptDoc({ tenant, kind, settings }) {
         <div className="rlm-field" style={{ flex: "1 1 160px", marginBottom: 0 }}><label className="rlm-label">OR No. (editable)</label><input className="rlm-input" value={orNo} onChange={e => setOrNo(e.target.value)} placeholder="OR-2026-0001" /></div>
         <div className="rlm-field" style={{ flex: "1 1 140px", marginBottom: 0 }}><label className="rlm-label">Payment method</label>
           <select className="rlm-select" value={method} onChange={e => setMethod(e.target.value)}>
-            <option>Cash</option><option>GCash</option><option>Bank Transfer</option><option>Check</option>
+            {PAYMENT_METHODS.map(m => <option key={m} value={m}>{m}</option>)}
           </select>
         </div>
       </div>
@@ -3086,6 +3318,7 @@ function MoveinReceiptDoc({ tenant, kind, settings }) {
           <div style={{ fontFamily: "var(--font-display)", fontSize: 11, letterSpacing: "0.12em", textTransform: "uppercase", color: "#5b6663" }}>BeDa Rooms</div>
           <div style={{ fontFamily: "var(--font-display)", fontSize: 22, fontWeight: 800, letterSpacing: "0.04em" }}>OFFICIAL RECEIPT</div>
           <div style={{ fontSize: 11, color: "#5b6663" }}>{settings.landlordAddress || ""} {settings.landlordContact ? `• ${settings.landlordContact}` : ""}</div>
+          {settings.tin && <div style={{ fontSize: 11, color: "#5b6663" }}>TIN: <span className="rlm-mono" style={{ fontWeight: 700 }}>{settings.tin}</span></div>}
         </div>
         <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, marginBottom: 12, flexWrap: "wrap", gap: 8 }}>
           <div><span className="rlm-label">OR No.</span> <span className="rlm-mono" style={{ fontWeight: 700 }}>{orNo || rec.orNo || "—"}</span></div>
@@ -3095,7 +3328,7 @@ function MoveinReceiptDoc({ tenant, kind, settings }) {
           <div><span className="rlm-label">Received from</span> <strong>{tenant.name}</strong>{tenant.room ? ` — ${tenant.room}` : ""}</div>
           {tenant.address && <div style={{ fontSize: 12, color: "#5b6663" }}>{tenant.address}</div>}
           {(tenant.idType || tenant.idNumber) && <div style={{ fontSize: 12 }}>ID: {tenant.idType ? `${tenant.idType} — ` : ""}{tenant.idNumber || ""}</div>}
-          <div style={{ marginTop: 6 }}><span className="rlm-label">Amount</span> <span className="rlm-mono" style={{ fontSize: 18, fontWeight: 700 }}>{formatMoney(rec.amount, settings.currency)}</span> <span style={{ fontSize: 12, color: "#5b6663" }}>via {method}</span></div>
+          <div style={{ marginTop: 6 }}><span className="rlm-label">Amount</span> <span className="rlm-mono" style={{ fontSize: 18, fontWeight: 700 }}>{formatMoney(rec.amount, settings.currency)}</span> <span style={{ fontSize: 12, color: "#5b6663" }}>paid through {normalizeMethod(method)}</span></div>
           <div style={{ fontSize: 12, fontStyle: "italic", color: "#5b6663", borderTop: "1px dashed var(--line)", marginTop: 8, paddingTop: 6 }}>{pesoWords(rec.amount, settings.currency)}.</div>
         </div>
         <div style={{ fontSize: 13, marginBottom: 10 }}><span className="rlm-label">Payment for</span> {cfg.label} — {cfg.blurb}</div>
@@ -3300,6 +3533,9 @@ function OfficialReceiptTab({ tenants, payments, settings, selectedTenant, selec
     if (selectedTenant && activePeriod) {
       const base = `OR-${activePeriod.key}-${String(selectedTenant.id||"").slice(0,4).toUpperCase()}`;
       setOrNo(base);
+      // Default the printed method to what was actually recorded (e.g. GCash),
+      // admin can still override for reprints.
+      setMethod(normalizeMethod(info?.paymentMethod || "Cash"));
     }
   }, [selectedTenant?.id, activePeriod?.key]);
   if (tenants.length === 0) {
@@ -3336,12 +3572,15 @@ function OfficialReceiptTab({ tenants, payments, settings, selectedTenant, selec
         <>
           <div className="no-print rlm-card" style={{ maxWidth:480, display:"flex", gap:12, flexWrap:"wrap", marginBottom:12 }}>
             <div className="rlm-field" style={{ flex:"1 1 160px", marginBottom:0 }}><label className="rlm-label">OR No. (editable)</label><input className="rlm-input" value={orNo} onChange={e=>setOrNo(e.target.value)} placeholder="OR-2026-0001" /></div>
-            <div className="rlm-field" style={{ flex:"1 1 140px", marginBottom:0 }}><label className="rlm-label">Payment method</label>
+            <div className="rlm-field" style={{ flex:"1 1 140px", marginBottom:0 }}><label className="rlm-label">Paid through</label>
               <select className="rlm-select" value={method} onChange={e=>setMethod(e.target.value)}>
-                <option>Cash</option><option>GCash</option><option>Bank Transfer</option><option>Check</option>
+                {PAYMENT_METHODS.map(m => <option key={m} value={m}>{m}</option>)}
               </select>
             </div>
           </div>
+          {info.paymentMethod && info.status === "paid" && normalizeMethod(info.paymentMethod) !== normalizeMethod(method) && (
+            <div className="no-print rlm-card" style={{ maxWidth: 480, borderColor: "var(--brass)", fontSize: 12 }}>Recorded as <strong>paid through {info.paymentMethod}</strong> in Payments — printing now as <strong>{method}</strong>. Change the dropdown back to {info.paymentMethod} to match the record, or re-save the payment in Payments to update it.</div>
+          )}
           {info.status !== "paid" ? (
             <div className="rlm-card" style={{ maxWidth:640, borderColor:"var(--rust)" }}>
               <p style={{ margin:0, color:"var(--rust)" }}>This period is not yet paid — receipt can only be issued for <strong>Paid</strong> status. Current: <strong>{info.status}</strong>. Go to Payments → Mark paid.</p>
@@ -3351,7 +3590,9 @@ function OfficialReceiptTab({ tenants, payments, settings, selectedTenant, selec
               <div style={{ textAlign:"center", borderBottom:"2px solid var(--ink)", paddingBottom:12, marginBottom:16 }}>
                 <div style={{ fontFamily:"var(--font-display)", fontSize:11, letterSpacing:"0.12em", textTransform:"uppercase", color:"#5b6663" }}>BeDa Rooms</div>
                 <div style={{ fontFamily:"var(--font-display)", fontSize:22, fontWeight:800, letterSpacing:"0.04em" }}>OFFICIAL RECEIPT</div>
+                <div style={{ fontSize:11, color:"#5b6663" }}>{settings.landlordName || ""}</div>
                 <div style={{ fontSize:11, color:"#5b6663" }}>{settings.landlordAddress || ""} {settings.landlordContact ? `• ${settings.landlordContact}` : ""}</div>
+                {settings.tin && <div style={{ fontSize:11, color:"#5b6663" }}>TIN: <span className="rlm-mono" style={{ fontWeight:700 }}>{settings.tin}</span></div>}
               </div>
               <div style={{ display:"flex", justifyContent:"space-between", fontSize:12, marginBottom:12, flexWrap:"wrap", gap:8 }}>
                 <div><span className="rlm-label">OR No.</span> <span className="rlm-mono" style={{ fontWeight:700 }}>{orNo || "—"}</span></div>
@@ -3361,7 +3602,7 @@ function OfficialReceiptTab({ tenants, payments, settings, selectedTenant, selec
                 <div><span className="rlm-label">Received from</span> <strong>{selectedTenant.name}</strong>{selectedTenant.room ? ` — ${selectedTenant.room}` : ""}</div>
                 {selectedTenant.address && <div style={{ fontSize:12, color:"#5b6663" }}>{selectedTenant.address}</div>}
                 {(selectedTenant.idType || selectedTenant.idNumber) && <div style={{ fontSize:12 }}>ID: {selectedTenant.idType ? `${selectedTenant.idType} — ` : ""}{selectedTenant.idNumber || ""}</div>}
-                <div style={{ marginTop:6 }}><span className="rlm-label">Amount</span> <span className="rlm-mono" style={{ fontSize:18, fontWeight:700 }}>{formatMoney(info.amountPaid, settings.currency)}</span> <span style={{ fontSize:12, color:"#5b6663" }}>via {method}</span></div>
+                <div style={{ marginTop:6 }}><span className="rlm-label">Amount</span> <span className="rlm-mono" style={{ fontSize:18, fontWeight:700 }}>{formatMoney(info.amountPaid, settings.currency)}</span> <span style={{ fontSize:12, color:"#5b6663" }}>paid through {normalizeMethod(method)}</span></div>
                 <div style={{ fontSize:12, fontStyle:"italic", color:"#5b6663", borderTop:"1px dashed var(--line)", marginTop:8, paddingTop:6 }}>{pesoWords(info.amountPaid, settings.currency)}.</div>
               </div>
               <div style={{ fontSize:13, marginBottom:10 }}><span className="rlm-label">Payment for</span> {periodDisplayLabel(activePeriod.year, activePeriod.month, activePeriod.half)} — {info.recurringFees.map(f=>f.label).join(", ") ? `incl. ${info.recurringFees.map(f=>f.label).join(", ")}` : "Monthly rent"}{info.charges.length ? ` + ${info.charges.map(c=>c.label).join(", ")}` : ""}</div>
@@ -3553,10 +3794,10 @@ function SettingsTab({ settings, saveSettings, onReset, tenants, payments, onRes
   }
 
   function downloadTenantsCSV() {
-    const header = ["Name", "Room", "ID number", "Address", "Contact", "Monthly rent", "Payment frequency", "Due day", "Move-in date", "Deposit type", "Advance amount", "Deposit amount", "Advance received date", "Advance OR no.", "Deposit received date", "Deposit OR no."];
+    const header = ["Name", "Room", "Status", "ID number", "Address", "Contact", "Monthly rent", "Payment frequency", "Due day", "Move-in date", "Move-out date", "Deposit type", "Advance amount", "Deposit amount", "Advance received date", "Advance OR no.", "Deposit received date", "Deposit OR no."];
     const rows = tenants.map(t => [
-      t.name, t.room, t.idNumber, t.address, t.contact, t.monthlyRent,
-      isSemiMonthly(t) ? "Twice a month (15th & 30th)" : "Once a month", t.dueDay, t.moveInDate,
+      t.name, t.room, isArchivedTenant(t) ? "Moved out" : "Active", t.idNumber, t.address, t.contact, t.monthlyRent,
+      isSemiMonthly(t) ? "Twice a month (15th & 30th)" : "Once a month", t.dueDay, t.moveInDate, t.moveOutDate || "",
       t.depositType, t.advanceAmount, t.depositAmount,
       t.advanceReceipt?.date || "", t.advanceReceipt?.orNo || "",
       t.depositReceipt?.date || "", t.depositReceipt?.orNo || "",
@@ -3573,6 +3814,7 @@ function SettingsTab({ settings, saveSettings, onReset, tenants, payments, onRes
         <div className="rlm-field"><label className="rlm-label">Landlord / business name</label><input className="rlm-input" value={form.landlordName} onChange={e => set("landlordName", e.target.value)} placeholder="e.g. BeDa Rooms" /></div>
         <div className="rlm-field"><label className="rlm-label">Address</label><input className="rlm-input" value={form.landlordAddress} onChange={e => set("landlordAddress", e.target.value)} placeholder="Street, Barangay, City" /></div>
         <div className="rlm-field"><label className="rlm-label">Contact number</label><input className="rlm-input" type="tel" value={form.landlordContact} onChange={e => set("landlordContact", e.target.value)} placeholder="09xx xxx xxxx" /></div>
+        <div className="rlm-field"><label className="rlm-label">TIN No. (prints on Official Receipt header)</label><input className="rlm-input" value={form.tin || ""} onChange={e => set("tin", e.target.value)} placeholder="e.g. 123-456-789-000" /></div>
         <div className="rlm-field"><label className="rlm-label">Currency symbol</label><input className="rlm-input" style={{ width: 80 }} value={form.currency} onChange={e => set("currency", e.target.value)} /></div>
         <button className="rlm-btn rlm-btn-primary" onClick={() => saveSettings(form)}>Save settings</button>
       </div>

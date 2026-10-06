@@ -1,7 +1,7 @@
 {
   "name": "room-rental-manager",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "BeDa Rooms — Tenant & rent tracker (PWA, offline-ready) — monthly dues, 1% late interest, submeters, printable invoices & contracts",
   "type": "module",
   "scripts": {
