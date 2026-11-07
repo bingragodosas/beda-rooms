@@ -42,6 +42,43 @@ function dueDateFor(tenant, year, month, half = null) {
 function periodKeyFor(tenant, year, month, half = null) {
   return isSemiMonthly(tenant) ? `${periodKey(year, month)}-${half}` : periodKey(year, month);
 }
+function addMonthsToYearMonth(y, m, delta) {
+  const total = (Number(y) * 12 + (Number(m) - 1)) + (Number(delta) || 0);
+  return { year: Math.floor(total / 12), month: (total % 12) + 1 };
+}
+function billingAheadMonths(tenant) {
+  const n = Number(tenant && tenant.billingMonthsAhead) || 0;
+  return Math.min(Math.max(Math.floor(n), 0), 24);
+}
+function tenureMonths(tenant, asOf = new Date()) {
+  if (!tenant || !tenant.moveInDate) return null;
+  const start = new Date(tenant.moveInDate + "T00:00:00");
+  const end = tenant.moveOutDate ? new Date(tenant.moveOutDate + "T00:00:00") : asOf;
+  if (isNaN(start) || isNaN(end) || end < start) return 0;
+  let months = (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth());
+  if (end.getDate() < start.getDate()) months--;
+  return Math.max(months, 0);
+}
+function formatTenure(tenant) {
+  const months = tenureMonths(tenant);
+  if (months == null) return "—";
+  const y = Math.floor(months / 12), m = months % 12;
+  if (y === 0) return `${m} mo`;
+  if (m === 0) return `${y} yr`;
+  return `${y} yr ${m} mo`;
+}
+function leaseTotalMonths(tenant) {
+  const ym = (Number(tenant && tenant.leaseYears) || 0) * 12 + (Number(tenant && tenant.leaseMonths) || 0);
+  return ym > 0 ? ym : null;
+}
+function leaseLabel(tenant) {
+  const total = leaseTotalMonths(tenant);
+  if (!total) return "—";
+  const y = Math.floor(total / 12), m = total % 12;
+  if (y === 0) return `${m} month${m === 1 ? "" : "s"}`;
+  if (m === 0) return `${y} year${y === 1 ? "" : "s"}`;
+  return `${y} yr ${m} mo`;
+}
 function getPeriodsForTenant(tenant) {
   if (!tenant.moveInDate) return [];
   const start = new Date(tenant.moveInDate + "T00:00:00");
@@ -60,10 +97,11 @@ function getPeriodsForTenant(tenant) {
     const mo = new Date(tenant.moveOutDate + "T00:00:00");
     endY = mo.getFullYear(); endM = mo.getMonth() + 1;
   } else {
-    const now = new Date(); endY = now.getFullYear(); endM = now.getMonth() + 1;
+    const now = new Date();
+    const ahead = billingAheadMonths(tenant);
+    const end = addMonthsToYearMonth(now.getFullYear(), now.getMonth() + 1, ahead);
+    endY = end.year; endM = end.month;
   }
-  const now = new Date(); const nowY = now.getFullYear(), nowM = now.getMonth() + 1;
-  if (endY > nowY || (endY === nowY && endM > nowM)) { endY = nowY; endM = nowM; }
   const periods = []; let guard = 0;
   const pushMonth = (yy, mm) => {
     if (isSemiMonthly(tenant)) {
@@ -375,7 +413,7 @@ export default function RenterDashboard({ tenant, payments = [], settings = {}, 
         <div>
           <div className="rd-welcome-greeting">Welcome back, {tenant.name || 'Renter'}!</div>
           <div className="rd-welcome-sub">
-            {tenant.roomLabel || tenant.room ? `${tenant.roomLabel || tenant.room} • ` : ''}Move-in {tenant.moveInDate || '—'}
+            {tenant.roomLabel || tenant.room ? `${tenant.roomLabel || tenant.room} • ` : ''}Move-in {tenant.moveInDate || '—'} • Stayed {formatTenure(tenant)}{leaseLabel(tenant) !== "—" ? ` • Lease ${leaseLabel(tenant)}` : ""}
           </div>
         </div>
         <div className="rd-welcome-meta">
@@ -574,6 +612,14 @@ export default function RenterDashboard({ tenant, payments = [], settings = {}, 
           <div className="rd-detail-item">
             <div className="rd-detail-label"><Calendar size={12} /> Move-in</div>
             <div className="rd-detail-value">{tenant.moveInDate || '—'}</div>
+          </div>
+          <div className="rd-detail-item">
+            <div className="rd-detail-label"><ClockIcon size={12} /> Stayed so far</div>
+            <div className="rd-detail-value">{formatTenure(tenant)}</div>
+          </div>
+          <div className="rd-detail-item">
+            <div className="rd-detail-label"><DoorOpen size={12} /> Length of stay</div>
+            <div className="rd-detail-value">{leaseLabel(tenant)}</div>
           </div>
           <div className="rd-detail-item">
             <div className="rd-detail-label"><DollarSign size={12} /> Monthly Rent</div>

@@ -172,6 +172,50 @@ function dueDateFor(tenant, year, month, half = null) {
 function periodKeyFor(tenant, year, month, half = null) {
   return isSemiMonthly(tenant) ? `${periodKey(year, month)}-${half}` : periodKey(year, month);
 }
+function addMonthsToYearMonth(y, m, delta) {
+  const total = (Number(y) * 12 + (Number(m) - 1)) + (Number(delta) || 0);
+  return { year: Math.floor(total / 12), month: (total % 12) + 1 };
+}
+function billingAheadMonths(tenant) {
+  const n = Number(tenant && tenant.billingMonthsAhead) || 0;
+  return Math.min(Math.max(Math.floor(n), 0), 24);
+}
+function tenureMonths(tenant, asOf = new Date()) {
+  if (!tenant || !tenant.moveInDate) return null;
+  const start = new Date(tenant.moveInDate + "T00:00:00");
+  const end = tenant.moveOutDate ? new Date(tenant.moveOutDate + "T00:00:00") : asOf;
+  if (isNaN(start) || isNaN(end) || end < start) return 0;
+  let months = (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth());
+  if (end.getDate() < start.getDate()) months--;
+  return Math.max(months, 0);
+}
+function formatTenure(tenant) {
+  const months = tenureMonths(tenant);
+  if (months == null) return "—";
+  const y = Math.floor(months / 12), m = months % 12;
+  if (y === 0) return `${m} mo`;
+  if (m === 0) return `${y} yr`;
+  return `${y} yr ${m} mo`;
+}
+function leaseTotalMonths(tenant) {
+  const ym = (Number(tenant && tenant.leaseYears) || 0) * 12 + (Number(tenant && tenant.leaseMonths) || 0);
+  return ym > 0 ? ym : null;
+}
+function leaseLabel(tenant) {
+  const total = leaseTotalMonths(tenant);
+  if (!total) return "—";
+  const y = Math.floor(total / 12), m = total % 12;
+  if (y === 0) return `${m} month${m === 1 ? "" : "s"}`;
+  if (m === 0) return `${y} year${y === 1 ? "" : "s"}`;
+  return `${y} yr ${m} mo`;
+}
+function leaseEndDate(tenant) {
+  const total = leaseTotalMonths(tenant);
+  if (!total || !tenant.moveInDate) return null;
+  const d = new Date(tenant.moveInDate + "T00:00:00");
+  if (isNaN(d)) return null;
+  return toISODate(new Date(d.getFullYear(), d.getMonth() + total, d.getDate()));
+}
 function getPeriodsForTenant(tenant) {
   if (!tenant.moveInDate) return [];
   const semi = isSemiMonthly(tenant);
@@ -189,19 +233,18 @@ function getPeriodsForTenant(tenant) {
       if (m > 12) { m = 1; y++; }
     }
   }
-  // End at move-out month (previous renters) so history stops, else current month.
+  // End at move-out month (previous renters) so history stops, else current
+  // month + billingMonthsAhead extra future months (advance billing, 0-24).
   let endY, endM;
   if (tenant.moveOutDate) {
     const mo = new Date(tenant.moveOutDate + "T00:00:00");
     endY = mo.getFullYear(); endM = mo.getMonth() + 1;
   } else {
     const now = new Date();
-    endY = now.getFullYear(); endM = now.getMonth() + 1;
+    const ahead = billingAheadMonths(tenant);
+    const end = addMonthsToYearMonth(now.getFullYear(), now.getMonth() + 1, ahead);
+    endY = end.year; endM = end.month;
   }
-  const now = new Date();
-  const nowY = now.getFullYear(), nowM = now.getMonth() + 1;
-  // Never generate future periods beyond today (except a future move-in's first month).
-  if (endY > nowY || (endY === nowY && endM > nowM)) { endY = nowY; endM = nowM; }
   const periods = [];
   let guard = 0;
   const pushMonth = (yy, mm) => {
@@ -1154,7 +1197,7 @@ function RenterPortal({ tenants, payments, settings, session, showToast, clearAd
         ) : (
           <>
             <h1 className="rlm-h1">Welcome, {myTenant.name}</h1>
-            <p className="rlm-sub">{myTenant.room ? `${myTenant.room} • ` : ""}Move-in {formatDate(myTenant.moveInDate)} • {isSemiMonthly(myTenant) ? "15th & 30th" : `Due ${ordinal(myTenant.dueDay)}`}</p>
+            <p className="rlm-sub">{myTenant.room ? `${myTenant.room} • ` : ""}Move-in {formatDate(myTenant.moveInDate)} • Stayed {formatTenure(myTenant)}{leaseLabel(myTenant) !== "—" ? ` • Lease ${leaseLabel(myTenant)}` : ""} • {isSemiMonthly(myTenant) ? "15th & 30th" : `Due ${ordinal(myTenant.dueDay)}`}</p>
             <div className="rlm-card">
               <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center" }}>
                 <h3 style={{ marginTop:0, fontFamily:"var(--font-display)" }}>My Information</h3>
@@ -1191,6 +1234,8 @@ function RenterPortal({ tenants, payments, settings, session, showToast, clearAd
                     })}
                   </div>
                   <div><div className="rlm-label">Status</div>{myTenant.paymentFrequency==="semimonthly" ? "Twice a month" : "Monthly"}</div>
+                  <div><div className="rlm-label">Stayed so far</div>{formatTenure(myTenant)}</div>
+                  <div><div className="rlm-label">Length of stay</div>{leaseLabel(myTenant)}</div>
                 </div>
               )}
               {(myTenant.additionalFees||[]).length>0 && <div style={{ marginTop:12, fontSize:12, color:"#5b6663" }}>Recurring: {(myTenant.additionalFees||[]).map(f=>`${f.label} ${formatMoney(f.amount, settings.currency)}`).join(", ")}</div>}
@@ -2542,7 +2587,20 @@ function PrintIdBlock({ tenant, compact = false }) {
 
 function TenantsTab({ tenants, tenantForm, setTenantForm, saveTenant, settings, confirmDeleteId, setConfirmDeleteId, deleteTenant }) {
   const [query, setQuery] = useState("");
+  const [filterMonth, setFilterMonth] = useState("");
+  const [filterYear, setFilterYear] = useState("");
+  const moveInYears = useMemo(() => {
+    const s = new Set();
+    tenants.forEach(t => { if (t.moveInDate) s.add(Number(String(t.moveInDate).slice(0, 4))); });
+    return [...s].filter(y => y > 0).sort((a, b) => b - a);
+  }, [tenants]);
   const matches = (t)=>{
+    if (filterMonth !== "" && t.moveInDate) {
+      if (Number(String(t.moveInDate).slice(5, 7)) !== Number(filterMonth)) return false;
+    }
+    if (filterYear !== "" && t.moveInDate) {
+      if (Number(String(t.moveInDate).slice(0, 4)) !== Number(filterYear)) return false;
+    }
     if(!query.trim()) return true;
     const q=query.toLowerCase();
     return t.name.toLowerCase().includes(q) || (t.room||"").toLowerCase().includes(q) || (t.idNumber||"").toLowerCase().includes(q) || (t.address||"").toLowerCase().includes(q) || (t.email||"").toLowerCase().includes(q);
@@ -2561,7 +2619,7 @@ function TenantsTab({ tenants, tenantForm, setTenantForm, saveTenant, settings, 
   const row = (t) => (
     <tr key={t.id}>
       <td style={{ fontWeight: 600 }}>{t.room || "—"}</td>
-      <td>{t.name}<div style={{ fontSize: 11, color: "#5b6663" }}>In: {formatDate(t.moveInDate)}{t.moveOutDate ? ` → Out: ${formatDate(t.moveOutDate)}` : ""}</div></td>
+      <td>{t.name}<div style={{ fontSize: 11, color: "#5b6663" }}>In: {formatDate(t.moveInDate)}{t.moveOutDate ? ` → Out: ${formatDate(t.moveOutDate)}` : ""}</div><div style={{ fontSize: 11, color: "#5b6663" }}>Tenure: {formatTenure(t)}</div></td>
       <td style={{ fontSize: 12 }}>{t.email || "—"}</td>
       <td className="rlm-mono" style={{ fontSize: 12 }}>{t.idType ? `${t.idType}: ` : ""}{t.idNumber || "—"}</td>
       <td><IdThumb path={t.idImagePath} /></td>
@@ -2578,7 +2636,8 @@ function TenantsTab({ tenants, tenantForm, setTenantForm, saveTenant, settings, 
             : <div key={k} style={{ color: "#5b6663" }}>○ {MOVEIN_KINDS[k].short} pending</div>;
         })}
       </td>
-      <td style={{ fontSize: 12 }}>{isSemiMonthly(t) ? "15th & 30th" : `Due ${ordinal(t.dueDay)}`}</td>
+      <td style={{ fontSize: 12 }}>{isSemiMonthly(t) ? "15th & 30th" : `Due ${ordinal(t.dueDay)}`}{billingAheadMonths(t) > 0 && <div style={{ color: "#5b6663" }}>+{billingAheadMonths(t)} mo ahead</div>}</td>
+      <td style={{ fontSize: 12, whiteSpace: "nowrap" }}>{leaseLabel(t)}{leaseEndDate(t) && <div style={{ color: "#5b6663" }}>~{formatDate(leaseEndDate(t))}</div>}</td>
       <td style={{ whiteSpace: "nowrap" }}>
         <button className="rlm-btn rlm-btn-ghost" style={{ padding: 6, marginRight: 6 }} onClick={() => setTenantForm(t)} aria-label={`Edit ${t.name}`}><Pencil size={14} /></button>
         {isArchivedTenant(t)
@@ -2595,7 +2654,7 @@ function TenantsTab({ tenants, tenantForm, setTenantForm, saveTenant, settings, 
       </td>
     </tr>
   );
-  const head = (<thead><tr><th>Room</th><th>Name</th><th>Login email</th><th>ID</th><th>ID photo</th><th>Address</th><th>Rent</th><th>Recurring</th><th>Advance / deposit</th><th>Schedule</th><th></th></tr></thead>);
+  const head = (<thead><tr><th>Room</th><th>Name / tenure</th><th>Login email</th><th>ID</th><th>ID photo</th><th>Address</th><th>Rent</th><th>Recurring</th><th>Advance / deposit</th><th>Schedule</th><th>Length of stay</th><th></th></tr></thead>);
   return (
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 16, gap:12, flexWrap:"wrap" }}>
@@ -2607,9 +2666,26 @@ function TenantsTab({ tenants, tenantForm, setTenantForm, saveTenant, settings, 
       </div>
 
       {!tenantForm && (
-        <div className="rlm-search" style={{ position:"relative" }}>
-          <Search size={14} style={{ position:"absolute", left:10, top:"50%", transform:"translateY(-50%)", color:"#5b6663" }}/>
-          <input className="rlm-input" style={{ paddingLeft:30 }} placeholder="Search by name, room, ID, address…" value={query} onChange={e=>setQuery(e.target.value)} aria-label="Search tenants" />
+        <div style={{ display:"flex", gap:10, flexWrap:"wrap", alignItems:"center", marginBottom:12 }}>
+          <div className="rlm-search" style={{ position:"relative", flex:"1 1 220px" }}>
+            <Search size={14} style={{ position:"absolute", left:10, top:"50%", transform:"translateY(-50%)", color:"#5b6663" }}/>
+            <input className="rlm-input" style={{ paddingLeft:30 }} placeholder="Search by name, room, ID, address…" value={query} onChange={e=>setQuery(e.target.value)} aria-label="Search tenants" />
+          </div>
+          <div style={{ display:"flex", gap:8, flexWrap:"wrap", alignItems:"center" }}>
+            <label style={{ fontSize:12, color:"#5b6663" }}>Moved in month
+              <select className="rlm-select" style={{ marginLeft:6, minWidth:110 }} value={filterMonth} onChange={e=>setFilterMonth(e.target.value)} aria-label="Filter by move-in month">
+                <option value="">All months</option>
+                {MONTHS.map((mname,i)=>(<option key={mname} value={i+1}>{mname.slice(0,3)}</option>))}
+              </select>
+            </label>
+            <label style={{ fontSize:12, color:"#5b6663" }}>Year
+              <select className="rlm-select" style={{ marginLeft:6, minWidth:100 }} value={filterYear} onChange={e=>setFilterYear(e.target.value)} aria-label="Filter by move-in year">
+                <option value="">All years</option>
+                {moveInYears.map(yr=>(<option key={yr} value={yr}>{yr}</option>))}
+              </select>
+            </label>
+            {(filterMonth !== "" || filterYear !== "") && <button className="rlm-btn rlm-btn-ghost" style={{ padding:"6px 10px" }} onClick={()=>{setFilterMonth(""); setFilterYear("");}}>Clear</button>}
+          </div>
         </div>
       )}
 
@@ -2668,7 +2744,7 @@ function TenantForm({ initial, tenants = [], onSave, onCancel }) {
     }
     const mi = todayISO();
     const preset = initial === "__previous" ? { status: "moved-out", moveOutDate: mi } : {};
-    return { name: "", room: "", idType: "", idNumber: "", idImagePath: "", email: "", address: "", contact: "", monthlyRent: "", dueDay: dayOfISO(mi), moveInDate: mi, moveOutDate: "", status: "active", additionalFees: [], submeters: [], depositType: "none", advanceAmount: "", depositAmount: "", depositNotes: "", paymentFrequency: "monthly", ...preset };
+    return { name: "", room: "", idType: "", idNumber: "", idImagePath: "", email: "", address: "", contact: "", monthlyRent: "", dueDay: dayOfISO(mi), moveInDate: mi, moveOutDate: "", status: "active", additionalFees: [], submeters: [], depositType: "none", advanceAmount: "", depositAmount: "", depositNotes: "", paymentFrequency: "monthly", leaseMonths: "", leaseYears: "", billingMonthsAhead: 0, ...preset };
   });
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
   // tracks whether admin manually chose a due day (otherwise it follows the move-in day);
@@ -2831,6 +2907,15 @@ function TenantForm({ initial, tenants = [], onSave, onCancel }) {
             {dueDayValid && !dueTouched && <span style={{ fontSize:11, color:"#5b6663" }}>Auto-set from move-in day ({form.moveInDate ? `due every ${ordinal(dayOfISO(form.moveInDate))}` : ""}) — change only if rent is due on a different day.</span>}
           </div>
         )}
+        <div className="rlm-field"><label className="rlm-label">Length of stay — months</label><input className="rlm-input" type="number" min="0" max="11" step="1" placeholder="e.g. 6" value={form.leaseMonths ?? ""} onChange={e => set("leaseMonths", e.target.value)} />
+          <span style={{ fontSize:11, color:"#5b6663" }}>Intake Q9 — leave blank if open-ended.</span>
+        </div>
+        <div className="rlm-field"><label className="rlm-label">Length of stay — years</label><input className="rlm-input" type="number" min="0" max="10" step="1" placeholder="e.g. 1" value={form.leaseYears ?? ""} onChange={e => set("leaseYears", e.target.value)} />
+          {leaseTotalMonths(form) && <span style={{ fontSize:11, color:"#5b6663" }}>Lease: {leaseLabel(form)}{leaseEndDate(form) ? ` • ends ~${formatDate(leaseEndDate(form))}` : ""}</span>}
+        </div>
+        <div className="rlm-field"><label className="rlm-label">Extra months to bill ahead</label><input className="rlm-input" type="number" min="0" max="24" step="1" placeholder="0" value={form.billingMonthsAhead ?? 0} onChange={e => set("billingMonthsAhead", e.target.value)} />
+          <span style={{ fontSize:11, color:"#5b6663" }}>0 = current month only. 1 = add next month, 12 = add a full year — future months appear in Payments for advance payment.</span>
+        </div>
       </div>
       {semi && (
         <p style={{ fontSize: 12, color: "#5b6663", marginTop: -6, marginBottom: 14 }}>
@@ -2912,6 +2997,9 @@ function TenantForm({ initial, tenants = [], onSave, onCancel }) {
           advanceAmount: needsAdvance ? (Number(form.advanceAmount) || Number(form.monthlyRent) || 0) : 0,
           depositAmount: needsDeposit ? (Number(form.depositAmount) || Number(form.monthlyRent) || 0) : 0,
           depositNotes: depositType === "custom" ? (form.depositNotes || "") : "",
+          leaseMonths: Math.min(Math.max(Math.floor(Number(form.leaseMonths) || 0), 0), 11),
+          leaseYears: Math.min(Math.max(Math.floor(Number(form.leaseYears) || 0), 0), 10),
+          billingMonthsAhead: billingAheadMonths(form),
         }).catch(()=>{}) }}>Save tenant</button>
         <button className="rlm-btn rlm-btn-ghost" onClick={onCancel}><X size={14} /> Cancel</button>
       </div>
@@ -3040,8 +3128,20 @@ function PaymentsTab({ tenants, payments, settings, selectedTenant, selectedTena
   const filteredPeriods = periods.filter(p=>{
     if(filter==="all") return true;
     const info=getPeriodInfo(selectedTenant, payments, p.year, p.month, p.half);
+    if (filter === "ahead") {
+      const now = new Date();
+      now.setHours(23,59,59,999);
+      return info.status !== "paid" && info.dueDate > now;
+    }
     return info.status===filter;
   });
+  const aheadMonths = selectedTenant ? billingAheadMonths(selectedTenant) : 0;
+  const bumpAhead = async (delta) => {
+    if (!selectedTenant || !onSaveTenant) return;
+    const next = Math.min(Math.max(0, aheadMonths + delta), 24);
+    await onSaveTenant({ ...selectedTenant, billingMonthsAhead: next }, { silent: true });
+    try { showToast(next > 0 ? `Billing ahead: +${next} month${next===1?"":"s"} — future months now in Payments` : "Billing ahead cleared — future months hidden"); } catch {}
+  };
 
   return (
     <div>
@@ -3056,17 +3156,28 @@ function PaymentsTab({ tenants, payments, settings, selectedTenant, selectedTena
           {selectedTenant && (
             <>
               <AdvanceDepositPanel tenant={selectedTenant} settings={settings} onSaveTenant={onSaveTenant} showToast={showToast} />
-              <div style={{ display:"flex", gap:8, margin:"8px 0 12px", flexWrap:"wrap" }} className="no-print">
+              <div style={{ display:"flex", gap:8, margin:"8px 0 12px", flexWrap:"wrap", alignItems:"center" }} className="no-print">
                 {[
                   {id:"all", label:"All"},
                   {id:"due", label:"Due"},
                   {id:"overdue", label:"Overdue"},
+                  {id:"ahead", label:"Ahead (future)"},
                   {id:"paid", label:"Paid"},
                 ].map(f=> (
                   <button key={f.id} className={filter===f.id ? "rlm-btn rlm-btn-primary" : "rlm-btn rlm-btn-ghost"} style={{ padding:"6px 12px", fontSize:12 }} onClick={()=>setFilter(f.id)}>{f.label}</button>
                 ))}
                 <span style={{ fontSize:12, color:"#5b6663", alignSelf:"center", marginLeft:4 }}>{filteredPeriods.length} period(s)</span>
+                {!isArchivedTenant(selectedTenant) && (
+                  <>
+                    <span style={{ flex:1 }} />
+                    <span style={{ fontSize:12, color:"#5b6663" }}>Add months/year:</span>
+                    <button className="rlm-btn rlm-btn-ghost" style={{ padding:"6px 10px", fontSize:12 }} onClick={()=>bumpAhead(1)}>+1 month</button>
+                    <button className="rlm-btn rlm-btn-ghost" style={{ padding:"6px 10px", fontSize:12 }} onClick={()=>bumpAhead(12)}>+12 months (1 yr)</button>
+                    {aheadMonths > 0 && <button className="rlm-btn rlm-btn-ghost" style={{ padding:"6px 10px", fontSize:12 }} onClick={()=>bumpAhead(-aheadMonths)}>Clear ahead ({aheadMonths})</button>}
+                  </>
+                )}
               </div>
+              {aheadMonths > 0 && <p style={{ fontSize:12, color:"#5b6663", margin:"-4px 0 10px" }} className="no-print">Billing ahead by {aheadMonths} month{aheadMonths===1?"":"s"} — future months are shown above for advance payment. No late interest applies until their due date.</p>}
               <div className="rlm-card" style={{ marginTop: 4 }}>
                 <table className="rlm-table">
                   <thead><tr><th>Period</th><th>Due date</th><th>Rent + charges</th><th>Interest</th><th>Total</th><th>Status</th><th></th></tr></thead>
@@ -3109,6 +3220,7 @@ function PaymentsTab({ tenants, payments, settings, selectedTenant, selectedTena
                             <td className="rlm-mono" style={{ fontWeight: 600 }}>{formatMoney(info.total, settings.currency)}</td>
                             <td>
                               <span style={{ fontSize: 12, fontWeight: 600, textTransform: "uppercase", color: info.status === "paid" ? "var(--green)" : info.status === "overdue" ? "var(--rust)" : "var(--brass)" }}>{info.status}</span>
+                              {info.status !== "paid" && (()=>{ const now=new Date(); now.setHours(23,59,59,999); return info.dueDate > now ? <div style={{ fontSize:11, color:"#5b6663" }}>Ahead</div> : null; })()}
                               {info.status === "paid" && <div style={{ fontSize: 11, color: "#5b6663" }}>on {formatDate(info.paidDate)}{info.paymentMethod ? ` • via ${info.paymentMethod}` : ""}</div>}
                             </td>
                             <td style={{ whiteSpace: "nowrap" }}>
@@ -3794,10 +3906,11 @@ function SettingsTab({ settings, saveSettings, onReset, tenants, payments, onRes
   }
 
   function downloadTenantsCSV() {
-    const header = ["Name", "Room", "Status", "ID number", "Address", "Contact", "Monthly rent", "Payment frequency", "Due day", "Move-in date", "Move-out date", "Deposit type", "Advance amount", "Deposit amount", "Advance received date", "Advance OR no.", "Deposit received date", "Deposit OR no."];
+    const header = ["Name", "Room", "Status", "ID number", "Address", "Contact", "Monthly rent", "Payment frequency", "Due day", "Move-in date", "Move-in month", "Move-in year", "Move-out date", "Tenure (months)", "Tenure (text)", "Length of stay (months)", "Length of stay (years)", "Length of stay (text)", "Billing months ahead", "Deposit type", "Advance amount", "Deposit amount", "Advance received date", "Advance OR no.", "Deposit received date", "Deposit OR no."];
     const rows = tenants.map(t => [
       t.name, t.room, isArchivedTenant(t) ? "Moved out" : "Active", t.idNumber, t.address, t.contact, t.monthlyRent,
-      isSemiMonthly(t) ? "Twice a month (15th & 30th)" : "Once a month", t.dueDay, t.moveInDate, t.moveOutDate || "",
+      isSemiMonthly(t) ? "Twice a month (15th & 30th)" : "Once a month", t.dueDay, t.moveInDate, t.moveInDate ? MONTHS[Number(String(t.moveInDate).slice(5,7))-1] || "" : "", t.moveInDate ? String(t.moveInDate).slice(0,4) : "", t.moveOutDate || "",
+      tenureMonths(t) ?? "", formatTenure(t), t.leaseMonths || "", t.leaseYears || "", leaseLabel(t), billingAheadMonths(t),
       t.depositType, t.advanceAmount, t.depositAmount,
       t.advanceReceipt?.date || "", t.advanceReceipt?.orNo || "",
       t.depositReceipt?.date || "", t.depositReceipt?.orNo || "",
