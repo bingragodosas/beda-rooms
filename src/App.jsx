@@ -2744,7 +2744,7 @@ function TenantForm({ initial, tenants = [], onSave, onCancel }) {
     }
     const mi = todayISO();
     const preset = initial === "__previous" ? { status: "moved-out", moveOutDate: mi } : {};
-    return { name: "", room: "", idType: "", idNumber: "", idImagePath: "", email: "", address: "", contact: "", monthlyRent: "", dueDay: dayOfISO(mi), moveInDate: mi, moveOutDate: "", status: "active", additionalFees: [], submeters: [], depositType: "none", advanceAmount: "", depositAmount: "", depositNotes: "", paymentFrequency: "monthly", leaseMonths: "", leaseYears: "", billingMonthsAhead: 0, ...preset };
+    return { name: "", room: "", idType: "", idNumber: "", idImagePath: "", email: "", address: "", contact: "", monthlyRent: "", dueDay: dayOfISO(mi), moveInDate: mi, moveOutDate: "", status: "active", additionalFees: [], submeters: [], depositType: "none", advanceAmount: "", depositAmount: "", depositNotes: "", paymentFrequency: "monthly", leaseMonths: "", leaseYears: "", billingMonthsAhead: 0, endContract: false, ...preset };
   });
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
   // tracks whether admin manually chose a due day (otherwise it follows the move-in day);
@@ -2769,6 +2769,7 @@ function TenantForm({ initial, tenants = [], onSave, onCancel }) {
   const paymentFrequency = form.paymentFrequency || "monthly";
   const semi = paymentFrequency === "semimonthly";
   const occupant = form.room ? tenants.find(t => t.room === form.room && t.id !== form.id) : null;
+  const [endContract, setEndContract] = useState(false);
 
   function addFeeRow() {
     setForm(f => ({ ...f, additionalFees: [...(f.additionalFees || []), { id: uid(), label: "", amount: "" }] }));
@@ -2894,8 +2895,8 @@ function TenantForm({ initial, tenants = [], onSave, onCancel }) {
             <span style={{ fontSize: 11, color: "#5b6663" }}>Billing stops at this month. Past paid periods stay in income reports.</span>
           </div>
         )}
-        <div className="rlm-field">
-          <label className="rlm-label">Payment schedule</label>
+        <div className="rlm-field"><label className="rlm-label"><InputCheckbox checked={endContract} onChange={e => setEndContract(e.target.checked)} /> End contract (sets status to moved-out with today's date)</label></div>
+        <div className="rlm-field"><label className="rlm-label">Payment schedule</label>
           <select className="rlm-select" value={paymentFrequency} onChange={e => set("paymentFrequency", e.target.value)}>
             <option value="monthly">Once a month</option>
             <option value="semimonthly">Twice a month (15th & 30th, no late interest)</option>
@@ -2989,8 +2990,8 @@ function TenantForm({ initial, tenants = [], onSave, onCancel }) {
           monthlyRent: Number(form.monthlyRent),
           dueDay: semi ? 1 : Number(form.dueDay),
           paymentFrequency,
-          status: form.status === "moved-out" || form.status === "archived" ? "moved-out" : "active",
-          moveOutDate: (form.status === "moved-out" || form.status === "archived") ? (form.moveOutDate || "") : "",
+          status: endContract || (form.status === "moved-out" || form.status === "archived") ? "moved-out" : "active",
+          moveOutDate: endContract ? todayISO() : (form.status === "moved-out" || form.status === "archived") ? (form.moveOutDate || "") : "",
           additionalFees: (form.additionalFees || []).filter(f => f.label.trim() && f.amount !== "").map(f => ({ id: f.id, label: f.label.trim(), amount: Number(f.amount) || 0 })),
           submeters: (form.submeters || []).filter(s => s.label.trim() && s.rate !== "").map(s => ({ id: s.id, label: s.label.trim(), unit: (s.unit || "").trim(), rate: Number(s.rate) || 0 })),
           depositType,
@@ -3006,6 +3007,7 @@ function TenantForm({ initial, tenants = [], onSave, onCancel }) {
       {!valid && <p style={{ fontSize:12, color:"var(--rust)", marginTop:8 }}>Fill required fields (name, rent &gt;0, move-in date).</p>}
       {(form.status === "moved-out" || form.status === "archived") && !(form.moveOutDate && form.moveOutDate >= form.moveInDate) && <p style={{ fontSize:12, color:"var(--rust)", marginTop:8 }}>Previous renters need a move-out date on/after the move-in date.</p>}
       {(form.status === "moved-out" || form.status === "archived") && <p style={{ fontSize:12, color:"#5b6663", marginTop:8 }}>Tip: to record a previous renter's past income, save them as <strong>Moved out</strong> with move-in + move-out dates, then go to <strong>Payments</strong> and mark their past periods as Paid (choose Cash/GCash…). They stay in history even after new tenants replace them.</p>}
+      {(endContract) && <p style={{ fontSize:12, color:"#5b6663", marginTop:8 }}>When saved, this tenant's contract will be ended and status set to <strong>moved-out</strong> with today's date as the move-out date.</p>}
     </div>
   );
 }
