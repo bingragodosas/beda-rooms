@@ -2895,7 +2895,12 @@ function TenantForm({ initial, tenants = [], onSave, onCancel }) {
             <span style={{ fontSize: 11, color: "#5b6663" }}>Billing stops at this month. Past paid periods stay in income reports.</span>
           </div>
         )}
-        <div className="rlm-field"><label className="rlm-label"><InputCheckbox checked={endContract} onChange={e => setEndContract(e.target.checked)} /> End contract (sets status to moved-out with today's date)</label></div>
+        <div className="rlm-field" style={{ marginTop: 8 }}>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13, cursor: "pointer" }}>
+            <input type="checkbox" checked={endContract} onChange={e => setEndContract(e.target.checked)} />
+            End contract (sets status to moved-out with today's date)
+          </label>
+        </div>
         <div className="rlm-field"><label className="rlm-label">Payment schedule</label>
           <select className="rlm-select" value={paymentFrequency} onChange={e => set("paymentFrequency", e.target.value)}>
             <option value="monthly">Once a month</option>
